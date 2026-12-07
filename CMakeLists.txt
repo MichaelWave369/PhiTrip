@@ -16,13 +16,26 @@ if(PHITRIP_BUILD_APP)
   set(SDL_TESTS OFF CACHE BOOL "" FORCE)
   FetchContent_Declare(SDL GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG a8589a84226a6202831a3d49ff4edda4acab9acd)
   FetchContent_MakeAvailable(SDL)
-  find_program(GLSLANG_VALIDATOR NAMES glslangValidator glslang HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+  set(PHITRIP_PRECOMPILED_SHADER_DIR "" CACHE PATH "Optional directory with validated trip.vert.spv and trip.frag.spv")
+  if(NOT PHITRIP_PRECOMPILED_SHADER_DIR)
+    find_program(GLSLANG_VALIDATOR NAMES glslangValidator glslang HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+  endif()
   set(SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/compiled_shaders")
   file(MAKE_DIRECTORY "${SHADER_DIR}")
   foreach(stage vert frag)
-    add_custom_command(OUTPUT "${SHADER_DIR}/trip.${stage}.spv"
+    if(PHITRIP_PRECOMPILED_SHADER_DIR)
+      set(PRECOMPILED "${PHITRIP_PRECOMPILED_SHADER_DIR}/trip.${stage}.spv")
+      if(NOT EXISTS "${PRECOMPILED}")
+        message(FATAL_ERROR "Missing precompiled shader: ${PRECOMPILED}")
+      endif()
+      add_custom_command(OUTPUT "${SHADER_DIR}/trip.${stage}.spv"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PRECOMPILED}" "${SHADER_DIR}/trip.${stage}.spv"
+        DEPENDS "${PRECOMPILED}" VERBATIM)
+    else()
+      add_custom_command(OUTPUT "${SHADER_DIR}/trip.${stage}.spv"
       COMMAND "${GLSLANG_VALIDATOR}" -D -V --target-env vulkan1.0 -S ${stage} -e main -o "${SHADER_DIR}/trip.${stage}.spv" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/trip.${stage}.hlsl"
       DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/trip.${stage}.hlsl" VERBATIM)
+    endif()
     add_custom_command(OUTPUT "${SHADER_DIR}/trip_${stage}.hpp"
       COMMAND ${CMAKE_COMMAND} "-DINPUT=${SHADER_DIR}/trip.${stage}.spv" "-DOUTPUT=${SHADER_DIR}/trip_${stage}.hpp" "-DSYMBOL=trip_${stage}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake"
       DEPENDS "${SHADER_DIR}/trip.${stage}.spv" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShader.cmake" VERBATIM)
