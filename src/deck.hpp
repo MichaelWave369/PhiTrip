@@ -20,7 +20,7 @@ inline constexpr std::array fields{
     Field{"Audio sensitivity",&Look::sensitivity,0,3},Field{"Beat ripples",&Look::ripples,0,1}
 };
 inline constexpr std::array<const char*,total_scenes> scenes{"Nested Pockets","Fractal Orbit","Liquid Interference","Orbital Particles",
-    "Resonant Geometry","Recursive Kaleidoscope","Spectral Interference","Endless Tunnel","Confluence","Mandelverse","Magnetosphere","Singularity"};
+    "Resonant Geometry","Recursive Kaleidoscope","Spectral Interference","Endless Tunnel","Confluence","Mandelverse","Magnetosphere","Singularity","Prism Observatory"};
 inline constexpr std::array<const char*,6> palettes{"Original","Ocean","Ember","Ultraviolet","Bio Glow","Noir"};
 inline constexpr std::array<float,3> mixAmounts{.25f,.5f,.75f};
 inline constexpr int width=384, height=490,rowY=62,rowH=18,rowCount=int(fields.size())+7;

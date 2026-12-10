@@ -7,7 +7,7 @@
 #include <cstdint>
 
 namespace trip {
-constexpr int scenes = 9, new_worlds = 3, total_scenes = scenes + new_worlds;
+constexpr int scenes = 9, new_worlds = 4, total_scenes = scenes + new_worlds;
 constexpr int classic_auto = -1, worlds_auto = -2;
 constexpr bool worlds_bank(int selected){return selected == worlds_auto || selected >= scenes;}
 constexpr int bank_start(int selected){return worlds_bank(selected) ? scenes : 0;}
@@ -35,8 +35,9 @@ struct alignas(16) Uniforms {
     float zoom=1, angle=0, depth=0, dimension_pad=0;
     float palette_style=0, mix_scene=-1, mix_amount=0, audio_warp=0;
     std::array<std::array<float,4>,4> touches{};
+    std::array<float,4> holo_camera{.57f,.31f,3.65f,0.f};
 };
-static_assert(sizeof(Uniforms)==160);
+static_assert(sizeof(Uniforms)==176);
 inline bool number(std::string_view s, int& n) {
     auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
     return ec==std::errc{} && end==s.data()+s.size();

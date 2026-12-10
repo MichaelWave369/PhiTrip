@@ -22,7 +22,7 @@ int main(int argc,char** argv){
                 auto free=[&](SDL_GPUTexture* p){SDL_ReleaseGPUTexture(a.gpu,p);};
                 std::unique_ptr<SDL_GPUTexture,decltype(free)> target(
                     require(SDL_CreateGPUTexture(a.gpu,&info),"Timing texture"),free);
-                for(int sid:{8,9,10,11}){
+                for(int sid:{8,9,10,11,12}){
                     std::array<double,24> ms{};
                     for(int i=-4;i<int(ms.size());i++){
                         auto start=Clock::now();
@@ -63,6 +63,7 @@ int main(int argc,char** argv){
         trip::syn::Inputs synthetic{};
         bool showMatrix=false,showDna=false;
         const trip::touch::Input* gesture=nullptr;
+        trip::holo::Orbit* cameraOverride=nullptr;
         const std::array<std::string,6> dnaRows{"Slot 1","Slot 2","Enter","4/9","Preview child","Enter"};
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
                        int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1,bool life=false){
@@ -72,6 +73,7 @@ int main(int argc,char** argv){
             u.palette_style=float(palette);u.mix_scene=float(mix);u.mix_amount=amount;
             if(routed)trip::syn::apply(*routed,synthetic,u,half,glow);
             if(gesture)gesture->uniforms(u);
+            if(cameraOverride)cameraOverride->uniforms(u);
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
             if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow,life?&living:nullptr);
@@ -168,6 +170,22 @@ int main(int argc,char** argv){
             require(count_delta(a0,flat,2)>500&&count_delta(a0,a1,2)>20,"Rendered matrix cursor moves");
             routed=nullptr;showMatrix=false;a.history.reset();
             std::cout<<"Vulkan Synesthesia: six independent targets, silence, and matrix overlay passed.\n";
+        }
+        {
+            const auto world=trip::timeline(0,trip::holo::observatory), classic=trip::timeline(0,4);
+            auto neutral=frame(world,.3f,false), old=frame(classic,.3f,false);
+            trip::holo::Orbit camera;
+            cameraOverride=&camera;
+            require(frame(world,.3f,false)==neutral,"Neutral camera is exact");
+            camera.dragging=true;camera.move(171,31);
+            auto orbited=frame(world,.3f,false);
+            require(count_delta(neutral,orbited,3)>500,"3D orbit changes perspective");
+            camera.dolly(3);auto closer=frame(world,.3f,false);
+            require(count_delta(orbited,closer,3)>500,"3D dolly changes geometry scale");
+            require(old==frame(classic,.3f,false),"Classic ignores 3D camera");
+            camera={};require(frame(world,.3f,false)==neutral,"Camera reset is exact");
+            cameraOverride=nullptr;
+            std::cout<<"Vulkan Holographic Canvas: orbit, dolly, exact reset, and Classic isolation passed.\n";
         }
         auto sample=trip::timeline(0,1);
         auto off=frame(sample,.23f,false);
