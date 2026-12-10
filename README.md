@@ -22,6 +22,16 @@ blend automatically with smooth six-second transitions every 36 seconds:
 These are procedural effects, not physical fluid/particle simulations or clones
 of a proprietary screensaver. No audio input or feedback buffers in R0.1.
 
+## Liquid Trails (opt-in)
+Press **T** in the regular app to toggle the same curling afterimages on all nine scenes, without changing the scene or autoplay. Trails carry through automatic crossfades; manually selecting a different scene, restarting autoplay, disabling trails, or resizing the feedback surface resets its history. Space freezes the effect. Trails are off by default and unavailable in screensaver mode. Use **--trails** to start with trails in autoplay, or combine it with **--scene**.
+
+The effect uses three GPU textures capped at 1280 × 720 apiece. If the required format or resources are unavailable, PhiTrip returns to the original render. No audio, capture or network access was added. Bounded smoke: `PhiTrip --scene 6 --trails --frames 120`.
+
+Visual controls start with original symmetry, trails off, and 0.8× speed. The default trail half-life is the original 0.40 seconds; the title bar shows the setting. Symmetry changes clear the old trail so mirrored scenes do not briefly inherit the previous geometry. Speed changes animation only, not autoplay timing.
+
+## Audio-reactive mode (Windows)
+Press **A** in the regular app to toggle audio reactivity. PhiTrip listens to the Windows default playback output: music from browsers and players and anything else audible on that device. The title bar shows **Audio: System** when active. It does not open a microphone, save sounds, or send data. Playback on a different output is not captured. If you change Windows outputs or see **Unavailable**, press **A** to reconnect. Silence fades back to the original motion. No capture starts by default or in screensaver mode. Other platforms keep the original visuals.
+
 ## Build
 
 Requirements: CMake 3.24+, C++23 compiler (VS 2022 on Windows, GCC 14 tested for
@@ -46,9 +56,13 @@ Use `--fullscreen`, `--fps 30`, `--scene 1` through `--scene 9`, or
 | 1–9 | Select formation |
 | 0 | Autonomous rotation |
 | Space | Pause animation |
-| + / - | Change motion speed |
+| + / - | Change motion speed (0.1–4.0×) |
 | Q | Cycle shader complexity |
 | H | Shift palette |
+| T | Toggle Liquid Trails (regular app only) |
+| A | Toggle audio reactivity from Windows playback (regular app only) |
+| [ / ] | Shorten / lengthen trail decay (0.10–3.20 seconds half-life) |
+| S | Cycle Off → Double → Quad → Spiral → Hex → Off |
 | F | Toggle fullscreen |
 | Escape | Exit |
 

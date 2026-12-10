@@ -1,0 +1,108 @@
+// Readback is confined to this no-window test executable, never the visualizer.
+#define PHITRIP_GPU_PROOF
+#include "../src/main.cpp"
+#include <vector>
+#include <cstdlib>
+int main(){
+    try{
+        App a;
+        require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
+        a.gpu=require(SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,"vulkan"),"Create Vulkan device");
+        a.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        a.pipeline=create_pipeline(a);
+        constexpr Uint32 w=128,h=72;
+        require(prepare_trails(a,w,h),"Prepare feedback");
+        SDL_GPUTextureCreateInfo tex{};
+        tex.type=SDL_GPU_TEXTURETYPE_2D;tex.format=a.format;
+        tex.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        tex.width=w;tex.height=h;tex.layer_count_or_depth=1;tex.num_levels=1;tex.sample_count=SDL_GPU_SAMPLECOUNT_1;
+        auto release_tex=[&](SDL_GPUTexture* x){SDL_ReleaseGPUTexture(a.gpu,x);};
+        std::unique_ptr<SDL_GPUTexture,decltype(release_tex)> out(require(SDL_CreateGPUTexture(a.gpu,&tex),"Output"),release_tex);
+        SDL_GPUTransferBufferCreateInfo cfg{};
+        cfg.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;cfg.size=w*h*4;
+        auto release_buffer=[&](SDL_GPUTransferBuffer* x){SDL_ReleaseGPUTransferBuffer(a.gpu,x);};
+        std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> buffer(require(SDL_CreateGPUTransferBuffer(a.gpu,&cfg),"Readback"),release_buffer);
+        auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={}){
+            trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
+            u.audio_bass=bands.bass;u.audio_mid=bands.mid;u.audio_high=bands.high;
+            auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
+            bool updated=false;
+            if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half);
+            else draw_formation(cmd,out.get(),a.pipeline,u);
+            auto copy=SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
+            SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=buffer.get();dst.pixels_per_row=w;dst.rows_per_layer=h;
+            SDL_DownloadFromGPUTexture(copy,&src,&dst);
+            SDL_EndGPUCopyPass(copy);
+            require(SDL_SubmitGPUCommandBuffer(cmd),"Submit");
+            if(updated)a.history.submitted();
+            require(SDL_WaitForGPUIdle(a.gpu),"Complete");
+            auto mem=static_cast<const Uint8*>(require(SDL_MapGPUTransferBuffer(a.gpu,buffer.get(),false),"Map readback"));
+            std::vector<Uint8> bytes(mem,mem+cfg.size);
+            SDL_UnmapGPUTransferBuffer(a.gpu,buffer.get());
+            return bytes;
+        };
+        auto count_delta=[](const auto& x,const auto& y,int threshold){
+            unsigned n=0;
+            for(size_t i=0;i<x.size();i++)if(std::abs(int(x[i])-int(y[i]))>threshold)n++;
+            return n;
+        };
+        for(int scene=0;scene<trip::scenes;scene++){
+            auto fixed=trip::timeline(0,scene);
+            a.history.reset();
+            auto original=frame(fixed,0,false),first=frame(fixed,0,true);
+            auto retention=frame(fixed,1.8f,true),flat=frame(fixed,1.8f,false);
+            auto paused=frame(fixed,3.f,true,true);
+            a.history.reset();
+            auto reset=frame(fixed,1.8f,true);
+            unsigned delta=count_delta(retention,flat,2);
+            unsigned firstDiff=count_delta(original,first,1),resetDiff=count_delta(flat,reset,1);
+            std::cout<<"Scene "<<scene+1<<": "<<delta<<" changed bytes; initial="<<firstDiff
+                <<"; reset="<<resetDiff<<"; pausedExact="<<(retention==paused)<<"\n";
+            if(delta<=100||firstDiff||resetDiff||retention!=paused)return 1;
+        }
+        a.history.reset();
+        auto now=trip::timeline(33),next=trip::timeline(36);
+        auto blend=frame(now,0,true);
+        auto blendPlain=frame(now,0,false);
+        auto carry=frame(next,1.8f,true);
+        auto carryPlain=frame(next,1.8f,false);
+        if(count_delta(blend,blendPlain,1)||count_delta(carry,carryPlain,2)<=100)return 1;
+        std::cout<<"Vulkan offscreen: 9/9 fixed scenes and automatic transition passed.\n";
+        auto sample=trip::timeline(0,1);
+        auto off=frame(sample,.23f,false);
+        std::array<std::vector<Uint8>,5> versions;
+        versions[0]=off;
+        for(int i=1;i<5;i++){
+            versions[i]=frame(sample,.23f,false,false,trip::Symmetry(i));
+            for(int other=0;other<i;other++)if(count_delta(versions[i],versions[other],2)<=100)return 1;
+        }
+        auto mirror_errors=[&](const auto& bytes,bool vertical){
+            unsigned errors=0;
+            for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++)for(unsigned c=0;c<3;c++){
+                unsigned xx=vertical?x:w-1-x,yy=vertical?h-1-y:y;
+                if(std::abs(int(bytes[4*(y*w+x)+c])-int(bytes[4*(yy*w+xx)+c]))>1)errors++;
+            }
+            return errors;
+        };
+        if(mirror_errors(versions[1],false)||mirror_errors(versions[2],false)||mirror_errors(versions[2],true))return 1;
+        auto k=trip::timeline(0,5);
+        a.history.reset();frame(k,0,true);auto shortTrail=frame(k,1.8f,true,false,trip::Symmetry::off,.1f);
+        a.history.reset();frame(k,0,true);auto longTrail=frame(k,1.8f,true,false,trip::Symmetry::off,3.2f);
+        unsigned retained=0,lost=0;
+        for(size_t i=0;i<shortTrail.size();i++){
+            int d=int(longTrail[i])-int(shortTrail[i]);if(d>2)retained++;if(d < -1)lost++;
+        }
+        if(retained<=100||lost)return 1;
+        std::cout<<"Vulkan controls: 4 distinct symmetry modes; Double and Quad mirror checks exact to 1 level; long decay retains "<<retained<<" additional color bytes.\n";
+        auto quiet=frame(sample,.42f,false);
+        const trip::audio::Bands probes[]{{.8f,0,0},{0,.8f,0},{0,0,.8f}};
+        for(auto levels:probes){
+            auto reacted=frame(sample,.42f,false,false,trip::Symmetry::off,.4f,levels);
+            if(count_delta(quiet,reacted,2)<=100)return 1;
+        }
+        if(quiet!=frame(sample,.42f,false,false,trip::Symmetry::off,.4f,{}))return 1;
+        std::cout<<"Vulkan audio controls: bass, mid and treble each affect pixels; silence restores exact baseline.\n";
+        return 0;
+    }catch(const std::exception& ex){std::cerr<<ex.what()<<"\n";return 1;}
+}

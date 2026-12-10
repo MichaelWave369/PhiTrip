@@ -2,7 +2,8 @@
 [[vk::binding(0, 3)]] cbuffer Params {
     float2 resolution; float time; float speed;
     float sceneA; float sceneB; float blend; float quality;
-    float hue; float motion; float2 padding;
+    float hue; float motion; float symmetry; float padding;
+    float audioBass; float audioMid; float audioHigh; float audioPad;
 };
 static const float PI = 3.14159265359;
 float2 rot(float2 p, float a) { float s=sin(a), c=cos(a); return float2(c*p.x-s*p.y,s*p.x+c*p.y); }
@@ -71,12 +72,31 @@ float3 formation(float2 p, float t, int mode) {
     }
     return palette(v,hue)*saturate(light)*(.72+.28*cos(min(r,2)*.65));
 }
+float2 symmetry_map(float2 p,int style) {
+    if(style==1) return float2(abs(p.x),p.y);
+    if(style==2) return abs(p);
+    if(style==3) return rot(p,.9*log(1.+4.*length(p)));
+    if(style==4) {
+        float r=length(p);
+        if(r<.00001) return p;
+        float wedge=PI/3.;
+        float a=fmod(atan2(p.y,p.x)+2.*PI,wedge);
+        a=min(a,wedge-a);
+        return r*float2(cos(a),sin(a));
+    }
+    return p;
+}
 float4 main(float4 pos : SV_Position) : SV_Target0 {
     float2 p=(pos.xy*2-resolution)/max(resolution.y,1.0);
     float t=time*speed*motion;
-    float3 c=formation(p,t,int(sceneA));
-    if(blend>0.0001) c=lerp(c,formation(p,t,int(sceneB)),blend);
+    float2 q=symmetry_map(p,int(symmetry));
+    // Audio modifies the scene, not the presentation clock or autoplay schedule.
+    if(audioBass>0. || audioMid>0.)
+        q=rot(q*(1.-.18*audioBass),.14*audioMid);
+    float3 c=formation(q,t,int(sceneA));
+    if(blend>0.0001) c=lerp(c,formation(q,t,int(sceneB)),blend);
     // Restrained brightness, smooth continuous motion, no deliberate full-screen flashes.
     c*=.82*(1-smoothstep(.2,1.8,length(p)))+.13;
+    c=lerp(c,c.gbr,.18*audioHigh)*(1.+.10*audioHigh);
     return float4(saturate(c),1);
 }

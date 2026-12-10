@@ -14,13 +14,18 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
-      - run: spirv-val --target-env vulkan1.0 build/compiled_shaders/trip.vert.spv && spirv-val --target-env vulkan1.0 build/compiled_shaders/trip.frag.spv
+      - run: spirv-val --target-env vulkan1.0 build/compiled_shaders/trip.vert.spv && spirv-val --target-env vulkan1.0 build/compiled_shaders/trip.frag.spv && spirv-val --target-env vulkan1.0 build/compiled_shaders/trip.trails.spv
       - uses: actions/upload-artifact@v4
         with:
           name: PhiTrip-validated-shaders
           path: build/compiled_shaders/*.spv
           if-no-files-found: error
       - run: xvfb-run -a env SDL_VIDEODRIVER=x11 build/PhiTrip --frames 12 --scene 1
+        timeout-minutes: 3
+      - run: xvfb-run -a env SDL_VIDEODRIVER=x11 build/PhiTrip --frames 12 --scene 6 --trails
+        timeout-minutes: 3
+      - run: cmake --build build --target phitrip_trails_gpu_test --parallel 2
+      - run: xvfb-run -a env SDL_VIDEODRIVER=x11 build/phitrip_trails_gpu_test
         timeout-minutes: 3
       - run: cmake --install build --prefix dist
       - uses: actions/upload-artifact@v4

@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "audio_dsp.hpp"
 #include <iostream>
 #include <cstdlib>
 void check(bool result){if(!result){std::cerr<<"test failed\n";std::exit(1);}}
@@ -17,5 +18,51 @@ int main(){
     check(parse(4,args,o)&&o.mode==Mode::saver&&o.fullscreen&&o.fps==30&&o.scene==8);
     char* invalid[]={name,fps,bad}; check(!parse(3,invalid,o));
     char* missing[]={name,scene};check(!parse(2,missing,o));
-    std::cout<<"11 checks passed\n";
+    char trail[]="--trails", frames[]="--frames", twelve[]="12", preview[]="/p:7";
+    char* optin[]={name,trail};Options t;
+    check(parse(2,optin,t)&&t.trails&&t.scene==-1);
+    char* smoke[]={name,trail,frames,twelve};Options v;
+    check(parse(4,smoke,v)&&v.mode==Mode::test&&v.frames==12&&v.trails);
+    char* refuse[]={name,saver,frames,twelve,trail};Options x;
+    check(!parse(5,refuse,x));
+    char* refusePreview[]={name,trail,preview};Options y;
+    check(!parse(3,refusePreview,y));
+    check(!Options{}.trails);
+    for(char numeral='1';numeral<='9';numeral++){
+        char index[]={numeral,0};
+        char* selected[]={name,trail,scene,index};
+        Options m;
+        check(parse(4,selected,m)&&m.trails&&m.scene==numeral-'1'&&m.mode==Mode::live);
+    }
+    auto small=trail_extent(257,321),big=trail_extent(3840,2160),tall=trail_extent(1080,1920);
+    check(small.w==257&&small.h==321&&big.w==1280&&big.h==720);
+    check(tall.w<=1280&&tall.h==720&&trail_extent(0,2).h==0);
+    TrailHistory hist;
+    check(!hist.valid&&hist.next()!=hist.index);
+    hist.submitted();check(hist.valid&&hist.index==1&&hist.next()==0);
+    hist.submitted();check(hist.index==0&&hist.valid);
+    hist.reset();check(!hist.valid&&hist.index==0);
+    check(animation_speed(speed_default)==.8f);
+    check(animation_speed(speed_max)==4.f&&animation_speed(speed_min)==.1f);
+    check(step_speed(speed_max,1)==speed_max&&step_speed(speed_min,-1)==speed_min);
+    check(step_speed(39,1)==40&&step_speed(2,-1)==1);
+    check(trail_halves[default_trail_length]==.4f&&trail_halves.front()==.1f&&trail_halves.back()==3.2f);
+    check(step_trail(0,-1)==0&&step_trail(5,1)==5&&step_trail(2,1)==3);
+    auto sym=Symmetry::off;
+    for(int i=1;i<=int(symmetry_names.size());i++){sym=next_symmetry(sym);check(int(sym)==i%int(symmetry_names.size()));}
+    auto tone=[](float hz,bool invert=false){
+        trip::audio::Analyzer f(48000);trip::audio::Bands meter{};
+        for(unsigned n=0;n<f.n;n++){
+            float v=.20f*std::sin(2*std::numbers::pi_v<float>*hz*n/48000.f);
+            check(f.push(v,invert?-v:v,meter)==(n+1==f.n));
+        }
+        return meter;
+    };
+    auto bass=tone(94.f),mid=tone(750.f),high=tone(4500.f,true),silence=tone(0.f);
+    check(bass.bass>.5f&&bass.mid<.04f&&bass.high<.04f);
+    check(mid.mid>.5f&&mid.bass<.04f&&mid.high<.04f);
+    check(high.high>.5f&&high.bass<.04f&&high.mid<.04f);
+    check(trip::audio::pack(silence)==0&&trip::audio::pack(trip::audio::unpack(trip::audio::pack(high)))==trip::audio::pack(high));
+    check(trip::audio::smooth(high,{}).high<high.high);
+    std::cout<<"Visual core passed; 4 digital audio fixtures and meter behavior passed\n";
 }
