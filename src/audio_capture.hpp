@@ -17,10 +17,10 @@ public:
     void start();
     void stop();
     Status status() const {return state.load();}
-    Bands levels() const {return unpack(published.load());}
+    Reading reading() const {return unpack_reading(published.load());}
 private:
     std::atomic<Status> state{Status::off};
-    std::atomic<uint32_t> published{0};
+    std::atomic<uint64_t> published{0};
     std::jthread thread;
     void run(std::stop_token);
 };

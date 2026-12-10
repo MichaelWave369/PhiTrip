@@ -69,5 +69,39 @@ int main(){
     check(high.high>.5f&&high.bass<.04f&&high.mid<.04f);
     check(trip::audio::pack(silence)==0&&trip::audio::pack(trip::audio::unpack(trip::audio::pack(high)))==trip::audio::pack(high));
     check(trip::audio::smooth(high,{}).high<high.high);
+    using namespace trip::audio;
+    check(boost(.7f,2)==1.f&&boost(.8f,3)==.4f);
+    auto roundtrip=unpack_reading(pack_reading({.25f,.5f,1.f},{.6f,120}));
+    check(roundtrip.rhythm.bpm==120&&std::abs(roundtrip.rhythm.pulse-.6f)<.005f);
+    check(roundtrip.bands.high==1.f&&roundtrip.bands.mid>.49f);
+    for(unsigned rate:{44100u,48000u,96000u}){
+        Analyzer fft(rate);
+        RhythmTracker tracker;
+        Reading value{};
+        int reached=0;
+        for(unsigned i=0;i<rate*4;++i){
+            double phase=double(i%(rate/2))/rate;
+            float x=phase<.100?.31f*std::sin(2*std::numbers::pi*94.*i/rate):0.f;
+            Bands bands;
+            if(fft.push(x,x,bands)){
+                value={bands,tracker.push(bands,double(Analyzer::n)/rate)};
+                if(value.rhythm.bpm>=115&&value.rhythm.bpm<=125)reached++;
+            }
+        }
+        check(reached>10);
+        for(int i=0;i<60;++i)value.rhythm=tracker.push({},.05);
+        check(value.rhythm.bpm==0&&value.rhythm.pulse==0);
+    }
+    RhythmTracker steady;
+    for(int i=0;i<150;++i)check(steady.push({.55f,0,0},.02).bpm==0);
+    check(steady.push({},.5).bpm==0);
+    RhythmTracker irregular;
+    int locks=0;
+    for(int i=0;i<210;++i){
+        bool hit=i==1||i==20||i==63||i==90||i==139||i==155;
+        if(irregular.push(hit?Bands{.7f,0,0}:Bands{},.02).bpm)locks++;
+    }
+    check(locks==0);
+    std::cout<<"First Resonance: 120-BPM synthetic bursts at 44.1/48/96 kHz, silence, sustained tone, irregular beats and sensitivity passed\n";
     std::cout<<"Visual core passed; 4 digital audio fixtures and meter behavior passed\n";
 }

@@ -23,10 +23,10 @@ int main(){
         auto release_buffer=[&](SDL_GPUTransferBuffer* x){SDL_ReleaseGPUTransferBuffer(a.gpu,x);};
         std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> buffer(require(SDL_CreateGPUTransferBuffer(a.gpu,&cfg),"Readback"),release_buffer);
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
-                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0){
+                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0){
             trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
             u.audio_bass=bands.bass;u.audio_mid=bands.mid;u.audio_high=bands.high;
-            u.zoom=zoom;u.angle=angle;u.depth=depth;
+            u.zoom=zoom;u.angle=angle;u.depth=depth;u.audio_pulse=pulse;
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
             if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow);
@@ -134,6 +134,13 @@ int main(){
                 std::cerr<<"Indistinguishable feedback modes "<<i<<" and "<<j<<"\n";return 1;
             }
         }
+        for(int scene=0;scene<trip::scenes;scene++){
+            auto sc=trip::timeline(0,scene);
+            auto base=frame(sc,.81f,false);
+            auto hit=frame(sc,.81f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,.9f);
+            if(count_delta(hit,base,2)<=50||base!=frame(sc,.81f,false))return 1;
+        }
+        std::cout<<"Vulkan resonance: ripples affect all nine scenes, and zero onset restores the baseline.\n";
         std::cout<<"Vulkan feedback: all ten styles produce distinct readbacks on the shared trail path.\n";
         return 0;
     }catch(const std::exception& ex){std::cerr<<ex.what()<<"\n";return 1;}

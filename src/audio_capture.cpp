@@ -98,6 +98,8 @@ void Capture::run(std::stop_token stop){
     }
     state.store(Status::active);
     Analyzer fft(e.format->nSamplesPerSec);
+    RhythmTracker rhythm;
+    const double sampleWindow=double(Analyzer::n)/e.format->nSamplesPerSec;
     auto last=std::chrono::steady_clock::now();
     Bands meter{};
     bool good=true;
@@ -110,6 +112,9 @@ void Capture::run(std::stop_token stop){
             if(FAILED(e.capture->GetBuffer(&input,&frames,&flags,nullptr,nullptr))){good=false;break;}
             bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)||!input;
             auto maximum=std::min<UINT32>(frames,e.format->nSamplesPerSec/4);
+            if((flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)||maximum<frames){
+                fft.discard_partial();rhythm={};meter={};published.store(0);
+            }
             for(UINT32 i=0;i<maximum&&!stop.stop_requested();++i){
                 float left=0,right=0;
                 if(!silent){
@@ -118,13 +123,16 @@ void Capture::run(std::stop_token stop){
                 }
                 Bands next;
                 if(fft.push(left,right,next)){
-                    meter=smooth(meter,next);published.store(pack(meter));last=std::chrono::steady_clock::now();
+                    meter=smooth(meter,next);
+                    published.store(pack_reading(meter,rhythm.push(next,sampleWindow)));
+                    last=std::chrono::steady_clock::now();
                 }
             }
             if(FAILED(e.capture->ReleaseBuffer(frames))){good=false;break;}
         }
         if(std::chrono::steady_clock::now()-last>90ms){
-            meter=smooth(meter,{});published.store(pack(meter));
+            fft.discard_partial();rhythm={};
+            meter=smooth(meter,{});published.store(pack_reading(meter,{}));
         }
         if(good&&!stop.stop_requested())std::this_thread::sleep_for(8ms);
     }

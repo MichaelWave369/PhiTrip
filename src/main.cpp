@@ -149,7 +149,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     SDL_BlitGPUTexture(cmd,&blit);
     return update;
 }
-constexpr const char* help="PhiTrip 0.2 | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.3 | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -160,7 +160,7 @@ int run(const trip::Options& opts) {
         // Windows control-panel embedded preview is not implemented in R0.1.
         return 0;
     }
-    app.window=require(SDL_CreateWindow("PhiTrip | Liquid Dimensions",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
+    app.window=require(SDL_CreateWindow("PhiTrip | First Resonance",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
     const bool saver=opts.mode==trip::Mode::saver;
     if(opts.fullscreen)require(SDL_SetWindowFullscreen(app.window,true),"Fullscreen");
     if(saver)SDL_HideCursor();
@@ -178,7 +178,10 @@ int run(const trip::Options& opts) {
     int speedStep=trip::speed_default,lengthStep=trip::default_trail_length;
     auto symmetry=trip::Symmetry::off;
     trip::audio::Capture audio;
-    trip::audio::Bands music;
+    trip::audio::Reading music;
+    bool beatRipples=true;
+    unsigned sensitivity=0;
+    int displayedTempo=0;
     auto audioState=audio.status();
     auto title=[&]{
         if(saver)return;
@@ -187,7 +190,13 @@ int run(const trip::Options& opts) {
             trip::animation_speed(speedStep),trails?trip::feedback_names[effect]:"Off",trip::trail_halves[lengthStep],
             trip::symmetry_names[int(symmetry)],trip::audio::label(audioState),glow,trip::zoom_steps[zoom],
             zoom==3?" pulse":"",rotation==1?"CW":rotation==2?"CCW":"Off",depth);
-        SDL_SetWindowTitle(app.window,caption);
+        char resonance[90]{};
+        if(displayedTempo>0)
+            SDL_snprintf(resonance,sizeof resonance," | B:%.1fx N:%s ~%d BPM",
+                trip::audio::sensitivity[sensitivity],beatRipples?"On":"Off",displayedTempo);
+        else SDL_snprintf(resonance,sizeof resonance," | B:%.1fx N:%s",
+                trip::audio::sensitivity[sensitivity],beatRipples?"On":"Off");
+        SDL_SetWindowTitle(app.window,(std::string(caption)+resonance).c_str());
     };
     title();
     int chosen=opts.scene,frames=0;
@@ -245,6 +254,8 @@ int run(const trip::Options& opts) {
                     app.history.reset();
                     title();
                 }
+                if(k==SDLK_B){sensitivity=(sensitivity+1)%trip::audio::sensitivity.size();title();}
+                if(k==SDLK_N){beatRipples=!beatRipples;title();}
                 if(k==SDLK_V){
                     if(!trails)trails=true;
                     const int direction=(e.key.mod&SDL_KMOD_SHIFT)?-1:1;
@@ -269,7 +280,8 @@ int run(const trip::Options& opts) {
         auto currentAudio=audio.status();
         if(currentAudio!=audioState){audioState=currentAudio;title();}
         if(currentAudio!=trip::audio::Status::active)music={};
-        else if(!paused)music=audio.levels();
+        else if(!paused)music=audio.reading();
+        if(displayedTempo!=music.rhythm.bpm){displayedTempo=music.rhythm.bpm;title();}
         if(!paused){
             sceneTime+=dt;animationTime+=dt*trip::animation_speed(speedStep);
             if(rotation) viewAngle=std::remainder(viewAngle+dt*(rotation==1?-.28:.28),6.283185307179586);
@@ -283,7 +295,10 @@ int run(const trip::Options& opts) {
         if(image){
             auto s=trip::timeline(sceneTime,chosen);
             trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,hue,1.f,float(symmetry),0.f};
-            u.audio_bass=music.bass;u.audio_mid=music.mid;u.audio_high=music.high;
+            u.audio_bass=trip::audio::boost(music.bands.bass,sensitivity);
+            u.audio_mid=trip::audio::boost(music.bands.mid,sensitivity);
+            u.audio_high=trip::audio::boost(music.bands.high,sensitivity);
+            u.audio_pulse=beatRipples?trip::audio::boost(music.rhythm.pulse,sensitivity):0.f;
             u.zoom=trip::zoom_steps[zoom]+(zoom==3?.16f*float(std::sin(.8*animationTime)):0.f);
             u.angle=rotation?float(viewAngle):0.f;
             u.depth=trip::depth_steps[depth];
