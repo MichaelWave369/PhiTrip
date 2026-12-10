@@ -1,4 +1,4 @@
-# ΦTrip — Liquid Dimensions (R0.2)
+# ΦTrip — First Resonance (R0.3)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video files, AI inference, telemetry, or network calls at runtime.
@@ -43,6 +43,15 @@ use **Q** to reduce formation complexity if needed. No new controls activate in 
 ## Audio-reactive mode (Windows)
 
 Press **A** in the regular app to toggle audio reactivity. PhiTrip listens to the Windows default playback output: music from browsers and players and anything else audible on that device. The title bar shows **Audio: System** when active. It does not open a microphone, save sounds, or send data. Playback on a different output is not captured. If you change Windows outputs or see **Unavailable**, press **A** to reconnect. Silence fades back to the original motion. No capture starts by default or in screensaver mode. Audio reactivity is Windows-only; the visual controls work without audio.
+
+## R0.3: First Resonance
+
+With Windows playback enabled (**A**), **B** cycles response strength 1x, 1.5x, 2x, and 0.5x.
+**N** toggles beat ripples independently of the three existing audio bands. The title bar shows
+approximate BPM only after sufficiently regular onsets; silence, inconsistent intervals, or a
+capture discontinuity clear the estimate. The detector measures bass-weighted energy rises, not
+isolated kick drums or vocals. Half/double-time interpretations and missed beats are possible;
+BPM does not change the autoplay clock. No audio processing begins before A.
 
 ## Build
 

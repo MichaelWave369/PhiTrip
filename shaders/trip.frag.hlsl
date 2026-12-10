@@ -3,7 +3,7 @@
     float2 resolution; float time; float speed;
     float sceneA; float sceneB; float blend; float quality;
     float hue; float motion; float symmetry; float padding;
-    float audioBass; float audioMid; float audioHigh; float audioPad;
+    float audioBass; float audioMid; float audioHigh; float onset;
     float zoom; float angle; float layerDepth; float dimensionPad;
 };
 static const float PI = 3.14159265359;
@@ -97,6 +97,11 @@ float4 main(float4 pos : SV_Position) : SV_Target0 {
     // Audio modifies the scene, not the presentation clock or autoplay schedule.
     if(audioBass>0. || audioMid>0.)
         q=rot(q*(1.-.18*audioBass),.14*audioMid);
+    // Motion only: avoid full-frame beat flashes.
+    [branch] if(onset>0.) {
+        float ring=sin(10.*length(q)-(1.-onset)*5.);
+        q=rot(q*(1.-.045*onset+.036*onset*ring),.025*onset);
+    }
     float3 c=formation(q,t,int(sceneA));
     if(blend>0.0001) c=lerp(c,formation(q,t,int(sceneB)),blend);
     // Offset and scale a second plane. This is parallax, not stereoscopy.

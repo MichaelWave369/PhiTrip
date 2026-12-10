@@ -22,7 +22,7 @@ struct alignas(16) Uniforms {
     float resolution[2], time, speed;
     float scene_a, scene_b, blend, quality;
     float hue, motion, symmetry, padding;
-    float audio_bass=0, audio_mid=0, audio_high=0, audio_pad=0;
+    float audio_bass=0, audio_mid=0, audio_high=0, audio_pulse=0;
     float zoom=1, angle=0, depth=0, dimension_pad=0;
 };
 static_assert(sizeof(Uniforms)==80);
