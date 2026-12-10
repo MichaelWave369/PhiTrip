@@ -5,6 +5,7 @@
 #include "core.hpp"
 #include "deck.hpp"
 #include "canvas.hpp"
+#include "display_route.hpp"
 #include "living.hpp"
 #include <cstring>
 #include <filesystem>
@@ -170,7 +171,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.6 | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.7 | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -181,7 +182,7 @@ int run(const trip::Options& opts) {
         // Windows control-panel embedded preview is not implemented in R0.1.
         return 0;
     }
-    app.window=require(SDL_CreateWindow("PhiTrip | Infinite Canvas",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
+    app.window=require(SDL_CreateWindow("PhiTrip | First Immersion",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
     const bool saver=opts.mode==trip::Mode::saver;
     if(opts.fullscreen)require(SDL_SetWindowFullscreen(app.window,true),"Fullscreen");
     if(saver)SDL_HideCursor();
@@ -200,6 +201,7 @@ int run(const trip::Options& opts) {
     auto livingStyle=trip::living::Style::off;
     unsigned livingSeed=369,favoriteSlot=0;
     trip::canvas::Evolution evolution;
+    trip::immersion::MidiInput midi;
     auto deckCleanup=[&](DeckGpu* d){SDL_WaitForGPUIdle(app.gpu);d->release(app.gpu);};
     std::unique_ptr<DeckGpu,decltype(deckCleanup)> deckOwner(&deckGpu,deckCleanup);
     trip::deck::Look look;
@@ -229,7 +231,7 @@ int run(const trip::Options& opts) {
         const auto life=trip::living::recipes[int(livingStyle)].name;
         auto evo=std::string("PhiTrip | ")+(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
         SDL_SetWindowTitle(app.window,(evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
-            " | "+(caption+10)+resonance).c_str());
+            " | MIDI: "+midi.label()+" | "+(caption+10)+resonance).c_str());
     };
     title();
     int frames=0;
@@ -301,6 +303,14 @@ int run(const trip::Options& opts) {
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
                 if(k==SDLK_TAB){deckOpen=!deckOpen;continue;}
+                if(k==SDLK_F2){
+                    if(e.key.mod&SDL_KMOD_SHIFT)midi.stop();else midi.cycle_input();
+                    deckNotice="MIDI: "+midi.label();title();continue;
+                }
+                if(k==SDLK_F3){
+                    deckNotice=trip::immersion::relocate(app.window,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);
+                    SDL_Log("%s",deckNotice.c_str());title();continue;
+                }
                 const int extra=int(trip::deck::fields.size());
                 if(k==SDLK_E){action(extra+3,1);continue;}
                 if(k==SDLK_J){action(extra+4,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);continue;}
@@ -397,6 +407,9 @@ int run(const trip::Options& opts) {
         if(currentAudio!=trip::audio::Status::active)music={};
         else if(!paused)music=audio.reading();
         if(displayedTempo!=music.rhythm.bpm){displayedTempo=music.rhythm.bpm;title();}
+        if(!saver&&midi.consume(look)){
+            evolution.stop();evolution.forget_glide();title();
+        }
         evolution.tick(dt,paused,look);
         auto visual=evolution.appearance(look,animationTime);
         if(!paused){

@@ -1,4 +1,4 @@
-# ΦTrip — Infinite Canvas (R0.6)
+# ΦTrip — First Immersion (R0.7)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video files, AI inference, telemetry, or network calls at runtime.
@@ -96,6 +96,26 @@ Geometry style/seed, not the running simulation, audio, or automated state. If y
 glide, the target settings are saved. Slot 1 reads a legacy R0.4/0.5 preset only when no new slot 1 file
 exists; new favorites never overwrite the legacy preset. Nothing is loaded or started automatically.
 The new controls are also in the Control Deck, and are inactive in screensaver mode.
+
+## R0.7: First Immersion
+
+In windowed mode, **F3 / Shift+F3** moves the window forward/back through SDL's display list.
+Restore a maximized or fullscreen window first. Press **F** afterward to go fullscreen on the
+chosen display. This moves PhiTrip's single window; it does not change monitor modes, span
+a panorama, or provide stereo, HDR, or OpenXR.
+
+On Windows, connect a MIDI controller and press **F2** to cycle through available inputs, then Off.
+**Shift+F2** stops input immediately. The current input index appears in the title and as a message
+if the Control Deck is open. Configure your controller to send standard 7-bit MIDI control changes
+on any channel. CC 1–8 map to hue, speed, glow, zoom, depth, trail persistence, mix amount, and audio
+sensitivity, respectively. A knob change takes over from Evolution. Inputs never enable audio
+capture or change display, preset, or filesystem state. No MIDI output, SysEx, MIDI learn, or
+input saved across launches. Unplug/replug requires manual reselection. Both new controls are
+disabled in screensaver mode.
+
+API references: [Windows MIDI input](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-midiinopen),
+[MIDI data message](https://learn.microsoft.com/en-us/windows/win32/multimedia/mim-data),
+and [SDL window positioning](https://wiki.libsdl.org/SDL3/SDL_SetWindowPosition).
 
 ## Build
 

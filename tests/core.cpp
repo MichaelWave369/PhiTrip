@@ -2,6 +2,7 @@
 #include "deck.hpp"
 #include "living.hpp"
 #include "canvas.hpp"
+#include "immersion.hpp"
 #include "audio_dsp.hpp"
 #include <iostream>
 #include <cstdlib>
@@ -130,6 +131,36 @@ int main(){
         check(!decode("PHITRIP_CANVAS_V1\n0\n65536\n"+trip::deck::encode(start),d)&&d==f);
         check(slot_name(0)=="canvas-look-1.phitrip"&&slot_name(8)=="canvas-look-9.phitrip"&&slot_name(9).empty());
         std::cout<<"Infinite Canvas: one-field mutations, fixed seed across frame rates, pause, rewind and bounded recipe validation passed\n";
+    }
+    {
+        using namespace trip::immersion;
+        Mailbox box;
+        box.ingest(0x00600190); // Note On cannot change the look.
+        box.ingest(0x008001b0); // malformed value
+        box.ingest(0x000009b0); // unmapped CC
+        check(box.take(0)==0&&box.take(7)==0);
+        for(unsigned v=0;v<20000;v++)box.ingest(((v%128)<<16)|0x01b1);
+        check(box.take(0)==((19999%128)+1)&&box.take(0)==0);
+        trip::deck::Look l;
+        check(apply(l,{0,127})&&l.hue==9);
+        check(apply(l,{1,127})&&l.speed==40);
+        check(apply(l,{2,127})&&l.glow==3);
+        check(apply(l,{3,127})&&l.zoom==3);
+        check(apply(l,{4,127})&&l.depth==2);
+        check(apply(l,{5,127})&&l.length==5);
+        check(apply(l,{6,127})&&l.mixAmount==2&&l.mix==-1);
+        check(apply(l,{7,127})&&l.sensitivity==3);
+        check(!apply(l,{8,127})&&!apply(l,{7,128})&&l.scene==-1&&l.trails==0);
+        box.ingest(0x000001b0);box.clear();check(box.take(0)==0);
+        constexpr uint32_t ids[]{12,37,55};
+        check(next_display(ids,55,1)==12&&next_display(ids,12,-1)==55);
+        check(next_display(ids,99,1)==12&&next_display({ids,1},12,1)==0);
+        auto screen=fit({-1920,0,1920,1040},1280,720);
+        check(screen&&screen->x==-1600&&screen->y==160);
+        auto snug=fit({1920,-240,1024,768},1280,900);
+        check(snug&&snug->x==1920&&snug->y==-240&&snug->w==1024&&snug->h==768);
+        check(!fit({0,0,0,20},50,50));
+        std::cout<<"First Immersion: 8 MIDI routes, rejected inputs, coalescing and display routing geometry passed\n";
     }
     auto tone=[](float hz,bool invert=false){
         trip::audio::Analyzer f(48000);trip::audio::Bands meter{};
