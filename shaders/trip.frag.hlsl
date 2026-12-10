@@ -5,7 +5,7 @@
     float hue; float motion; float symmetry; float padding;
     float audioBass; float audioMid; float audioHigh; float onset;
     float zoom; float angle; float layerDepth; float dimensionPad;
-    float paletteStyle; float mixScene; float mixAmount; float palettePad;
+    float paletteStyle; float mixScene; float mixAmount; float audioWarp;
 };
 static const float PI = 3.14159265359;
 float2 rot(float2 p, float a) { float s=sin(a), c=cos(a); return float2(c*p.x-s*p.y,s*p.x+c*p.y); }
@@ -171,6 +171,10 @@ float4 main(float4 pos : SV_Position) : SV_Target0 {
     float t=time*speed*motion;
     float2 view=p;
     if(angle!=0.) view=rot(view,angle);
+    if(audioWarp>0.){
+        float r=length(view);
+        view=rot(view, audioWarp*(sin(13.*r-t*1.8)+.3*cos(6.*r)));
+    }
     if(zoom!=1.) view/=max(zoom,.6);
     float2 q=symmetry_map(view,int(symmetry));
     // Audio modifies the scene, not the presentation clock or autoplay schedule.
