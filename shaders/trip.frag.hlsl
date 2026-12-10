@@ -4,6 +4,7 @@
     float sceneA; float sceneB; float blend; float quality;
     float hue; float motion; float symmetry; float padding;
     float audioBass; float audioMid; float audioHigh; float audioPad;
+    float zoom; float angle; float layerDepth; float dimensionPad;
 };
 static const float PI = 3.14159265359;
 float2 rot(float2 p, float a) { float s=sin(a), c=cos(a); return float2(c*p.x-s*p.y,s*p.x+c*p.y); }
@@ -89,12 +90,25 @@ float2 symmetry_map(float2 p,int style) {
 float4 main(float4 pos : SV_Position) : SV_Target0 {
     float2 p=(pos.xy*2-resolution)/max(resolution.y,1.0);
     float t=time*speed*motion;
-    float2 q=symmetry_map(p,int(symmetry));
+    float2 view=p;
+    if(angle!=0.) view=rot(view,angle);
+    if(zoom!=1.) view/=max(zoom,.6);
+    float2 q=symmetry_map(view,int(symmetry));
     // Audio modifies the scene, not the presentation clock or autoplay schedule.
     if(audioBass>0. || audioMid>0.)
         q=rot(q*(1.-.18*audioBass),.14*audioMid);
     float3 c=formation(q,t,int(sceneA));
     if(blend>0.0001) c=lerp(c,formation(q,t,int(sceneB)),blend);
+    // Offset and scale a second plane. This is parallax, not stereoscopy.
+    [branch] if(layerDepth>0.) {
+        float2 drift=.12*layerDepth*float2(sin(t*.42),cos(t*.33));
+        float2 back=symmetry_map(view*(1.+.26*layerDepth)+drift,int(symmetry));
+        if(audioBass>0. || audioMid>0.)
+            back=rot(back*(1.-.18*audioBass),.14*audioMid);
+        float3 farColor=formation(back,t-.7*layerDepth,int(sceneA));
+        if(blend>0.0001) farColor=lerp(farColor,formation(back,t-.7*layerDepth,int(sceneB)),blend);
+        c=lerp(c,max(c*.82,farColor*.71),.65*layerDepth);
+    }
     // Restrained brightness, smooth continuous motion, no deliberate full-screen flashes.
     c*=.82*(1-smoothstep(.2,1.8,length(p)))+.13;
     c=lerp(c,c.gbr,.18*audioHigh)*(1.+.10*audioHigh);

@@ -22,13 +22,18 @@ int main(){
         cfg.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;cfg.size=w*h*4;
         auto release_buffer=[&](SDL_GPUTransferBuffer* x){SDL_ReleaseGPUTransferBuffer(a.gpu,x);};
         std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> buffer(require(SDL_CreateGPUTransferBuffer(a.gpu,&cfg),"Readback"),release_buffer);
-        auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={}){
+        auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
+                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0){
             trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
             u.audio_bass=bands.bass;u.audio_mid=bands.mid;u.audio_high=bands.high;
+            u.zoom=zoom;u.angle=angle;u.depth=depth;
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
-            if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half);
-            else draw_formation(cmd,out.get(),a.pipeline,u);
+            if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow);
+            else if(glow>0.){
+                draw_formation(cmd,a.fresh,a.pipeline,u);
+                draw_glow(a,cmd,a.fresh,out.get(),w,h,glow);
+            }else draw_formation(cmd,out.get(),a.pipeline,u);
             auto copy=SDL_BeginGPUCopyPass(cmd);
             SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
             SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=buffer.get();dst.pixels_per_row=w;dst.rows_per_layer=h;
@@ -103,6 +108,33 @@ int main(){
         }
         if(quiet!=frame(sample,.42f,false,false,trip::Symmetry::off,.4f,{}))return 1;
         std::cout<<"Vulkan audio controls: bass, mid and treble each affect pixels; silence restores exact baseline.\n";
+        for(int scene=0;scene<trip::scenes;scene++){
+            auto sc=trip::timeline(0,scene);
+            auto original=frame(sc,.81f,false);
+            auto zoom=frame(sc,.81f,false,false,trip::Symmetry::off,.4f,{},0,0,1.5f);
+            auto yaw=frame(sc,.81f,false,false,trip::Symmetry::off,.4f,{},0,0,1,.5f);
+            auto deep=frame(sc,.81f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,1);
+            auto glow=frame(sc,.81f,false,false,trip::Symmetry::off,.4f,{},0,.78f);
+            if(count_delta(original,zoom,2)<=100||count_delta(original,yaw,2)<=100||
+               count_delta(original,deep,2)<=100||count_delta(original,glow,0)<=20){
+                std::cerr<<"Dimensions failed scene "<<scene+1<<"\n";return 1;
+            }
+            a.history.reset();
+            auto combined=frame(sc,.81f,true,false,trip::Symmetry::spiral,1.6f,{.4f,.2f,.5f},3,.52f,1.3f,.4f,.5f);
+            auto combined2=frame(sc,1.8f,true,false,trip::Symmetry::spiral,1.6f,{.4f,.2f,.5f},3,.52f,1.3f,.4f,.5f);
+            auto freeze=frame(sc,4.0f,true,true,trip::Symmetry::spiral,1.6f,{.4f,.2f,.5f},3,.52f,1.3f,.4f,.5f);
+            if(count_delta(combined,combined2,2)<=100||combined2!=freeze)return 1;
+        }
+        std::cout<<"Vulkan dimensions: zoom, rotation, layered depth and glow affect all nine scenes; combined audio, symmetry and trails freeze exactly.\n";
+        std::array<std::vector<Uint8>,10> style;
+        for(int i=0;i<int(style.size());i++){
+            a.history.reset();
+            for(int f=0;f<7;f++)style[i]=frame(k,.3f+f*.23f,true,false,trip::Symmetry::off,1.6f,{},i);
+            for(int j=0;j<i;j++)if(count_delta(style[i],style[j],2)<=40){
+                std::cerr<<"Indistinguishable feedback modes "<<i<<" and "<<j<<"\n";return 1;
+            }
+        }
+        std::cout<<"Vulkan feedback: all ten styles produce distinct readbacks on the shared trail path.\n";
         return 0;
     }catch(const std::exception& ex){std::cerr<<ex.what()<<"\n";return 1;}
 }

@@ -23,8 +23,9 @@ struct alignas(16) Uniforms {
     float scene_a, scene_b, blend, quality;
     float hue, motion, symmetry, padding;
     float audio_bass=0, audio_mid=0, audio_high=0, audio_pad=0;
+    float zoom=1, angle=0, depth=0, dimension_pad=0;
 };
-static_assert(sizeof(Uniforms)==64);
+static_assert(sizeof(Uniforms)==80);
 inline bool number(std::string_view s, int& n) {
     auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
     return ec==std::errc{} && end==s.data()+s.size();
@@ -38,6 +39,14 @@ inline constexpr int step_trail(int current,int direction) {return std::clamp(cu
 enum class Symmetry{off,double_mirror,quad,spiral,hex};
 inline constexpr std::array<const char*,5> symmetry_names{"Off","Double","Quad","Spiral","Hex"};
 inline constexpr Symmetry next_symmetry(Symmetry s){return Symmetry((int(s)+1)%int(symmetry_names.size()));}
+inline constexpr std::array<const char*,10> feedback_names{
+    "Liquid","Inward","Outward","Vortex","Melt","Echo","Prism","Reverse","Diffuse","Recursive"};
+inline constexpr std::array<float,4> glow_steps{0,.28f,.52f,.78f};
+inline constexpr std::array<float,4> zoom_steps{1.f,1.3f,1.65f,.82f};
+inline constexpr std::array<float,3> depth_steps{0,.5f,1.f};
+constexpr int cycle(int current,int count,int direction=1){
+    return (current+count+direction)%count;
+}
 struct TrailExtent{uint32_t w,h;};
 inline TrailExtent trail_extent(uint32_t w,uint32_t h){
     if(!w||!h)return {};
