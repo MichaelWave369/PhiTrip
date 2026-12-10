@@ -34,8 +34,9 @@ struct alignas(16) Uniforms {
     float audio_bass=0, audio_mid=0, audio_high=0, audio_pulse=0;
     float zoom=1, angle=0, depth=0, dimension_pad=0;
     float palette_style=0, mix_scene=-1, mix_amount=0, audio_warp=0;
+    std::array<std::array<float,4>,4> touches{};
 };
-static_assert(sizeof(Uniforms)==96);
+static_assert(sizeof(Uniforms)==160);
 inline bool number(std::string_view s, int& n) {
     auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
     return ec==std::errc{} && end==s.data()+s.size();

@@ -83,6 +83,17 @@ vec4 dyeStep(vec2 uv){
     if(hasHistory<.5)return vec4(jet,0.,1.);
     vec2 field=vortex(p,a,.35)+vortex(p,b,-.38)+
         .24*vec2(sin(12.56637*p.y+4.*phase),cos(12.56637*p.x-3.*phase));
+    // Bloom is unused in the dye-update pass: 0 means no brush, otherwise
+    // exactly packed 10-bit x and y coordinates, kept within float's integer range.
+    if(bloom>=1.){
+        uint packedBrush=uint(bloom)-1u;
+        vec2 brush=vec2(float(packedBrush&1023u),float(packedBrush>>10))/1023.;
+        vec2 delta=fract(uv-brush+.5)-.5;
+        float rr=dot(delta,delta);
+        float local=exp(-95.*rr);
+        field+=local*1.8*vec2(-delta.y,delta.x)/(.045+rr);
+        jet+=.42*vec2(local*local,local)*exp(-92.*rr);
+    }
     float speed=(.0034+.0030*audioMid);
     vec2 upstream=fract(uv-speed*field);
     vec2 prev=max(vec2(0.),texture(currentFrame,upstream).rg-.00014)*.992;

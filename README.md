@@ -258,3 +258,14 @@ Normal favorites remain compatible; the Visual DNA recipe needs R0.11 or newer.
   Autoplay selection, audio, and trail decay do not reverse. Hold freezes
   procedural time, not audio modulation or trail feedback. The living clock
   does not rewind state. Clocks reset on relaunch and are not stored in favorites.
+
+
+## R0.13 Touch Reality
+
+**F10** opts in to local mouse interaction. Left-click makes a ripple in the
+formation; up to four ripples can overlap and fade on their own. Enable **Dye
+Flow** first (Shift+L from Off), then hold the left button and drag to stir and
+deposit dye. A stationary click does not paint dye. Trails can retain the
+visual echo with **T**. **Space** pauses the interaction, and a held living
+clock keeps dye frozen. Pointer input is ignored by the art while a control
+panel is open. Mouse input is session-only; nothing is recorded or saved.
