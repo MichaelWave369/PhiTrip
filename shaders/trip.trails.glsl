@@ -4,6 +4,10 @@ layout(set=2,binding=1) uniform sampler2D previousFrame;
 layout(set=3,binding=0,std140) uniform TrailParams { vec2 size; float dt; float hasHistory; float halfLife; float audioMid; float effect; float bloom; };
 layout(location=0) out vec4 result;
 void main() {
+    if(effect<0.) {
+        result=texture(currentFrame,(gl_FragCoord.xy-vec2(dt,hasHistory))/size);
+        return;
+    }
     vec2 uv=gl_FragCoord.xy/size;
     vec3 now=texture(currentFrame,uv).rgb;
     if(bloom>0.) {

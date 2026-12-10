@@ -5,11 +5,20 @@
     float hue; float motion; float symmetry; float padding;
     float audioBass; float audioMid; float audioHigh; float onset;
     float zoom; float angle; float layerDepth; float dimensionPad;
+    float paletteStyle; float mixScene; float mixAmount; float palettePad;
 };
 static const float PI = 3.14159265359;
 float2 rot(float2 p, float a) { float s=sin(a), c=cos(a); return float2(c*p.x-s*p.y,s*p.x+c*p.y); }
 float3 palette(float x, float h) {
-    return .52+.48*cos(6.2831853*(x+h+float3(.00,.31,.63)));
+    float3 original=.52+.48*cos(6.2831853*(x+h+float3(.00,.31,.63)));
+    int style=int(paletteStyle);
+    if(style==0)return original;
+    float wave=.5+.5*cos(6.2831853*(x+h));
+    if(style==1)return lerp(float3(.02,.12,.28),float3(.22,.98,.91),wave);
+    if(style==2)return lerp(float3(.19,.012,.06),float3(1.,.68,.19),wave);
+    if(style==3)return lerp(float3(.10,.04,.31),float3(.97,.29,.97),wave);
+    if(style==4)return lerp(float3(.015,.15,.20),float3(.71,.99,.25),wave);
+    return (.10+.88*wave).xxx;
 }
 float glow(float x, float width){return exp(-abs(x)/max(.001,width));}
 float3 formation(float2 p, float t, int mode) {
@@ -104,6 +113,7 @@ float4 main(float4 pos : SV_Position) : SV_Target0 {
     }
     float3 c=formation(q,t,int(sceneA));
     if(blend>0.0001) c=lerp(c,formation(q,t,int(sceneB)),blend);
+    [branch] if(mixAmount>0.) c=lerp(c,formation(q,t,int(mixScene)),mixAmount);
     // Offset and scale a second plane. This is parallax, not stereoscopy.
     [branch] if(layerDepth>0.) {
         float2 drift=.12*layerDepth*float2(sin(t*.42),cos(t*.33));
@@ -112,6 +122,7 @@ float4 main(float4 pos : SV_Position) : SV_Target0 {
             back=rot(back*(1.-.18*audioBass),.14*audioMid);
         float3 farColor=formation(back,t-.7*layerDepth,int(sceneA));
         if(blend>0.0001) farColor=lerp(farColor,formation(back,t-.7*layerDepth,int(sceneB)),blend);
+        [branch] if(mixAmount>0.) farColor=lerp(farColor,formation(back,t-.7*layerDepth,int(mixScene)),mixAmount);
         c=lerp(c,max(c*.82,farColor*.71),.65*layerDepth);
     }
     // Restrained brightness, smooth continuous motion, no deliberate full-screen flashes.
