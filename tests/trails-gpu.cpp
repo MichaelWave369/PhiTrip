@@ -11,6 +11,50 @@ int main(int argc,char** argv){
         a.gpu=require(SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,"vulkan"),"Create Vulkan device");
         a.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         a.pipeline=create_pipeline(a);
+        if(argc==2&&std::string_view(argv[1])=="--clip-proof"){
+            namespace fs=std::filesystem;
+            const fs::path root("clip-proof");
+            require(!fs::exists(root),"Use a fresh clip-proof directory");
+            trip::clip::Clock clock{100};
+            require(clock.due(99)==trip::clip::no_slot&&clock.due(100)==0,"Capture begins at slot zero");
+            clock.visited=0;
+            require(clock.due(101)==trip::clip::no_slot&&clock.due(100+trip::clip::interval)==1&&
+                    clock.due(100+3*trip::clip::interval)==3,"One frame per sampling slot; gaps are skipped");
+            require(clock.expired(100+trip::clip::limit*trip::clip::interval),"Five second bound");
+            const auto fit=trip::clip::fit(nullptr,320,240);
+            require(fit.w==480&&fit.h==360&&fit.x==80&&fit.y==0,"Aspect fit");
+            constexpr Uint32 sw=320,sh=240;
+            auto free=[&](SDL_GPUTexture* t){SDL_ReleaseGPUTexture(a.gpu,t);};
+            std::unique_ptr<SDL_GPUTexture,decltype(free)> scene(
+                require(trip::performance::canvas_target(a.gpu,a.format,sw,sh),"Create clip canvas"),free);
+            trip::performance::Still read(a.gpu);
+            require(read.prepare(a.format,trip::clip::width,trip::clip::height),"Create clip readback");
+            {
+                trip::clip::Writer empty;
+                require(empty.open(root)&&empty.finish().empty(),"Refuse empty clip");
+            }
+            trip::clip::Writer writer;
+            require(writer.open(root),"Open clip");
+            for(int i=0;i<16;++i){
+                auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Clip command buffer");
+                trip::Uniforms u{{float(sw),float(sh)},float(i)*.12f,1.f,12.f,12.f,0.f,.8f,0.f,1.f,0.f,0.f};
+                draw_formation(cmd,scene.get(),a.pipeline,u);
+                trip::clip::read_frame(read,cmd,scene.get(),sw,sh);
+                SDL_GPUColorTargetInfo panel{};
+                panel.texture=scene.get();panel.clear_color={1,0,0,1};
+                panel.load_op=SDL_GPU_LOADOP_CLEAR;panel.store_op=SDL_GPU_STOREOP_STORE;
+                SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd,&panel,1,nullptr));
+                auto release=[&](SDL_GPUFence* p){SDL_ReleaseGPUFence(a.gpu,p);};
+                std::unique_ptr<SDL_GPUFence,decltype(release)> fence(
+                    require(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd),"Submit clip"),release);
+                auto* raw=fence.get();
+                require(SDL_WaitForGPUFences(a.gpu,true,&raw,1)&&trip::clip::write_frame(read,writer),"Write clip frame");
+            }
+            const auto path=writer.finish();
+            require(writer.count()==16&&!path.empty()&&fs::file_size(path)<12*1024*1024,"Published bounded AVI");
+            std::cout<<"Clip proof: 16 GPU frames, pre-panel capture, skipped-slot clock, 4:3 aspect fit, empty clip refused\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--still-proof"){
             namespace fs=std::filesystem;
             const auto root=fs::path("still-proof");

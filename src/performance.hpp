@@ -19,6 +19,25 @@ inline SDL_PixelFormat readback_format(SDL_GPUTextureFormat format) {
     default: return SDL_PIXELFORMAT_UNKNOWN;
     }
 }
+inline SDL_GPUTexture* canvas_target(SDL_GPUDevice* gpu,SDL_GPUTextureFormat format,Uint32 w,Uint32 h){
+    SDL_GPUTextureCreateInfo spec{};
+    spec.type=SDL_GPU_TEXTURETYPE_2D;spec.format=format;
+    spec.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    spec.width=w;spec.height=h;spec.layer_count_or_depth=1;
+    spec.num_levels=1;spec.sample_count=SDL_GPU_SAMPLECOUNT_1;
+    return SDL_CreateGPUTexture(gpu,&spec);
+}
+inline void display_canvas(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* canvas,SDL_GPUTexture* display,Uint32 w,Uint32 h){
+    SDL_GPUBlitInfo blit{};
+    blit.source.texture=canvas;blit.source.w=w;blit.source.h=h;
+    blit.destination.texture=display;blit.destination.w=w;blit.destination.h=h;
+    blit.load_op=SDL_GPU_LOADOP_DONT_CARE;blit.filter=SDL_GPU_FILTER_NEAREST;
+    SDL_BlitGPUTexture(cmd,&blit);
+}
+inline fs::path root_path(){
+    std::unique_ptr<char,decltype(&SDL_free)> path(SDL_GetPrefPath("PhiTrip","PhiTrip"),SDL_free);
+    return path?fs::u8path(path.get())/"Captures":fs::path{};
+}
 struct Still {
     SDL_GPUDevice* gpu;
     SDL_GPUTexture* texture{};
@@ -38,12 +57,7 @@ struct Still {
             return SDL_SetError("Screenshot exceeds the 4096 x 2160 pixel budget");
         if(pixelFormat==SDL_PIXELFORMAT_UNKNOWN)
             return SDL_SetError("Screenshot requires an RGBA8 or BGRA8 SDR target");
-        SDL_GPUTextureCreateInfo spec{};
-        spec.type=SDL_GPU_TEXTURETYPE_2D;spec.format=format;
-        spec.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        spec.width=w;spec.height=h;spec.layer_count_or_depth=1;
-        spec.num_levels=1;spec.sample_count=SDL_GPU_SAMPLECOUNT_1;
-        texture=SDL_CreateGPUTexture(gpu,&spec);
+        texture=canvas_target(gpu,format,w,h);
         if(!texture)return false;
         SDL_GPUTransferBufferCreateInfo info{};
         info.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;info.size=w*h*4;
@@ -51,11 +65,10 @@ struct Still {
         return download!=nullptr;
     }
     void copy_clean_frame(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* display) const {
-        SDL_GPUBlitInfo blit{};
-        blit.source.texture=texture;blit.source.w=w;blit.source.h=h;
-        blit.destination.texture=display;blit.destination.w=w;blit.destination.h=h;
-        blit.load_op=SDL_GPU_LOADOP_DONT_CARE;blit.filter=SDL_GPU_FILTER_NEAREST;
-        SDL_BlitGPUTexture(cmd,&blit);
+        display_canvas(cmd,texture,display,w,h);
+        download_frame(cmd);
+    }
+    void download_frame(SDL_GPUCommandBuffer* cmd) const {
         auto copy=SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureRegion src{};src.texture=texture;src.w=w;src.h=h;src.d=1;
         SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=download;

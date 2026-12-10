@@ -1,7 +1,7 @@
-# ΦTrip — First Immersion (R0.7)
+# PhiTrip - Motion Clips (R0.16)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
-No browser, video files, AI inference, telemetry, or network calls at runtime.
+No browser, video input, AI inference, telemetry, or network calls at runtime.
 
 ## What works in this baseline
 
@@ -189,7 +189,7 @@ Ledger Above Ego. Truth Above Slop.
 
 **F4** switches between the original nine and New Worlds. In New Worlds,
 **1** is Mandelverse, **2** is Magnetosphere, **3** is Singularity.
-Keys **4–9** are reserved in this bank. **0** autoplays only the active bank.
+Key 4 opens Prism Observatory. Keys 5-9 are reserved in this bank. Key 0 autoplays only the active bank.
 Direct launch: `--scene 10`, `--scene 11`, or `--scene 12`.
 
 Mandelverse is a bounded raymarch through a 3D folded fractal, not stereoscopic VR.
@@ -297,3 +297,21 @@ Only a requested frame allocates a readback target, bounded to 8,847,360 pixels
 (with neither dimension above 4,096). Capture may briefly pause the visualizer
 for readback and saving. It does not record audio or video, capture the desktop,
 or upload anything. The app preference directory follows your OS settings.
+
+
+## R0.16 Motion Clips
+
+**Shift+F12** starts one short, silent clip of the PhiTrip canvas. Press
+it again to stop early; otherwise it stops after five seconds. F12 still
+saves a BMP. You'll see REC CLIP in the window title while it runs. The
+result is a 640x360 uncompressed AVI at 20 fps in a new Clip-* folder under
+the same Captures directory. Non-16:9 views are letterboxed. Slow or
+minimized rendering can drop sampling slots and produce a shorter clip.
+It records the actual animated visuals, including audio-driven effects if
+you enabled them, without writing audio, UI, cursor or desktop pixels.
+
+These files can reach about 66 MiB. A crash may leave a .partial file,
+never a published AVI. No encoder installation is needed. For a compact
+copy using an existing FFmpeg installation, you can optionally convert:
+
+    ffmpeg -n -i PhiTrip.avi -c:v libx264 -pix_fmt yuv420p PhiTrip.mp4
