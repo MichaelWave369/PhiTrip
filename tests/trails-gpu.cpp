@@ -1,4 +1,4 @@
-// Readback is confined to this no-window test executable, never the visualizer.
+// Exercise the real GPU paths with controlled offscreen targets.
 #define PHITRIP_GPU_PROOF
 #include "../src/main.cpp"
 #include <vector>
@@ -11,6 +11,72 @@ int main(int argc,char** argv){
         a.gpu=require(SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,"vulkan"),"Create Vulkan device");
         a.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         a.pipeline=create_pipeline(a);
+        if(argc==2&&std::string_view(argv[1])=="--still-proof"){
+            namespace fs=std::filesystem;
+            const auto root=fs::path("still-proof");
+            require(!fs::exists(root),"Use a fresh still-proof directory");
+            require(!trip::performance::supported_extent(0,72)&&
+                    !trip::performance::supported_extent(8192,4320)&&
+                    trip::performance::supported_extent(3840,2160),"Capture extent budget");
+            for(const auto format:{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM}){
+                a.drop_trails();
+                if(a.feedback){SDL_ReleaseGPUGraphicsPipeline(a.gpu,a.feedback);a.feedback=nullptr;}
+                SDL_ReleaseGPUGraphicsPipeline(a.gpu,a.pipeline);a.pipeline=nullptr;
+                a.format=format;a.pipeline=create_pipeline(a);
+                constexpr Uint32 w=128,h=72;
+                trip::performance::Still still(a.gpu),opposite(a.gpu);
+                require(still.prepare(format,w,h)&&opposite.prepare(format,w,h),"Prepare two stills");
+                const bool trails=format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+                auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire still proof");
+                trip::Uniforms u{{float(w),float(h)},1.25f,1.f,12.f,12.f,0.f,.8f,0.f,1.f,0.f,0.f};
+                if(trails){
+                    require(prepare_trails(a,w,h),"Prepare still feedback");
+                    require(draw_trails(a,cmd,still.texture,w,h,u,.016f,false,.8f,0,1.f),"Draw feedback plus glow");
+                }else draw_formation(cmd,still.texture,a.pipeline,u);
+                still.copy_clean_frame(cmd,opposite.texture);
+                // Simulate a panel masking the entire displayed image after the capture point.
+                SDL_GPUColorTargetInfo color{};
+                color.texture=opposite.texture;color.load_op=SDL_GPU_LOADOP_CLEAR;
+                color.store_op=SDL_GPU_STOREOP_STORE;color.clear_color={1,0,0,1};
+                SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd,&color,1,nullptr));
+                SDL_GPUTextureCreateInfo t{};
+                t.type=SDL_GPU_TEXTURETYPE_2D;t.format=format;t.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+                t.width=w;t.height=h;t.layer_count_or_depth=1;t.num_levels=1;t.sample_count=SDL_GPU_SAMPLECOUNT_1;
+                auto release=[&](SDL_GPUTexture* p){SDL_ReleaseGPUTexture(a.gpu,p);};
+                std::unique_ptr<SDL_GPUTexture,decltype(release)> sink(require(SDL_CreateGPUTexture(a.gpu,&t),"Create sink"),release);
+                opposite.copy_clean_frame(cmd,sink.get());
+                auto releaseFence=[&](SDL_GPUFence* p){SDL_ReleaseGPUFence(a.gpu,p);};
+                std::unique_ptr<SDL_GPUFence,decltype(releaseFence)> fence(
+                    require(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd),"Submit still proof"),releaseFence);
+                auto* raw=fence.get();
+                require(SDL_WaitForGPUFences(a.gpu,true,&raw,1),"Wait still proof");
+                const auto path=still.save(root),again=still.save(root),panel=opposite.save(root);
+                const auto denied=root/"blocked";
+                {std::ofstream blocker(denied);blocker<<"not a directory";}
+                require(still.save(denied).empty()&&fs::is_regular_file(denied),"Refuse blocked output without replacement");
+                require(!path.empty()&&!again.empty()&&again!=path&&!panel.empty(),"Save three separate BMPs");
+                auto load=[&](const fs::path& f){
+                    auto name=f.u8string();
+                    return std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)>(
+                        require(SDL_LoadBMP(reinterpret_cast<const char*>(name.c_str())),"Load BMP"),SDL_DestroySurface);
+                };
+                auto clean=load(path),covered=load(panel);
+                require(clean->w==int(w)&&clean->h==int(h),"Exact drawable dimensions");
+                Uint8 r=0,g=0,b=0,alpha=0;
+                require(SDL_ReadSurfacePixel(covered.get(),64,36,&r,&g,&b,&alpha)&&r==255&&g==0&&b==0,
+                    "Red channel and swizzle survive BMP round-trip");
+                require(SDL_ReadSurfacePixel(clean.get(),64,36,&r,&g,&b,&alpha)&&!(r==255&&g==0&&b==0),
+                    "Clean frame excludes display overlay");
+                std::cout<<(trails?"BGRA feedback plus glow":"RGBA direct")<<": exact dimensions, clean pixels, distinct saves, correct channel order\n";
+            }
+            std::ofstream blocker("still-proof/blocked");
+            blocker<<"not a directory";
+            blocker.close();
+            require(fs::is_regular_file("still-proof/blocked"),"Fixture obstruction created");
+            trip::performance::Still blocked(a.gpu);
+            require(blocked.prepare(a.format,0,10)==false,"Reject zero extent");
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--new-worlds-timing"){
             using Clock=std::chrono::steady_clock;
             for(auto extent:{trip::TrailExtent{1920,1080},trip::TrailExtent{3840,2160}}){

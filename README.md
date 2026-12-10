@@ -283,3 +283,17 @@ a core, orbiting rings, and a ground plane. Surface normals, shading and
 occlusion are computed in 3D. It is a monoscopic desktop scene: not a
 hologram, stereoscopic mode, or Quest/OpenXR integration. Camera changes
 are session-only. **Q** lowers shader work if needed.
+
+## R0.15 First Performance
+
+Press **F12** to save a clean, full drawable-resolution BMP of the current
+PhiTrip canvas, including the visible trails, glow and Living Geometry, but
+without the Control Deck, other panels, cursor, or desktop. On Windows open
+`%APPDATA%\PhiTrip\PhiTrip\Captures` to find each new `Still-*\PhiTrip.bmp`.
+The window title reports success or failure and the log prints the saved path.
+On other platforms use PhiTrip's SDL preference directory (`PhiTrip/PhiTrip`).
+
+Only a requested frame allocates a readback target, bounded to 8,847,360 pixels
+(with neither dimension above 4,096). Capture may briefly pause the visualizer
+for readback and saving. It does not record audio or video, capture the desktop,
+or upload anything. The app preference directory follows your OS settings.
