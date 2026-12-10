@@ -6,6 +6,7 @@
 #include "synesthesia.hpp"
 #include "dna.hpp"
 #include "timeweaver.hpp"
+#include "touch.hpp"
 #include "deck.hpp"
 #include "canvas.hpp"
 #include "display_route.hpp"
@@ -174,7 +175,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.12 | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.13 | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -216,6 +217,7 @@ int run(const trip::Options& opts) {
     bool matrixOpen=false;
     int matrixRow=0,matrixCol=0;
     trip::weaver::Clocks clocks;
+    trip::touch::Input touch;
     bool dnaOpen=false;
     int dnaRow=0;
     unsigned parentA=0,parentB=1,childIndex=0;
@@ -246,7 +248,7 @@ int run(const trip::Options& opts) {
         const auto life=trip::living::recipes[int(livingStyle)].name;
         auto evo=std::string(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
         SDL_SetWindowTitle(app.window,(std::string("PhiTrip | ")+(trip::worlds_bank(chosen)?"New Worlds":"Classic")+" | "+trip::deck::value(look,0)+" | "+evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
-            " | Time: "+trip::weaver::sceneModes[clocks.scene].label+"/"+trip::weaver::lifeModes[clocks.living].label+
+            (touch.enabled?" | TOUCH ON":"")+" | Time: "+trip::weaver::sceneModes[clocks.scene].label+"/"+trip::weaver::lifeModes[clocks.living].label+
             (matrix.custom?" | MATRIX":" | CLASSIC AUDIO")+" | MIDI: "+midi.label()+" | "+(caption+10)+resonance).c_str());
     };
     title();
@@ -346,6 +348,18 @@ int run(const trip::Options& opts) {
                 }
                 if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.type==SDL_EVENT_KEY_DOWN||e.type==SDL_EVENT_MOUSE_WHEEL)running=false;
             }
+            if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST||e.type==SDL_EVENT_WINDOW_MOUSE_LEAVE||
+                (e.type==SDL_EVENT_MOUSE_BUTTON_UP&&e.button.button==SDL_BUTTON_LEFT))touch.cancel_drag();
+            if(touch.enabled&&!saver&&!paused&&!dnaOpen&&!matrixOpen&&!deckOpen){
+                const bool down=e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT;
+                const bool drag=e.type==SDL_EVENT_MOUSE_MOTION&&touch.held;
+                if((down&&e.button.which!=SDL_TOUCH_MOUSEID)||(drag&&e.motion.which!=SDL_TOUCH_MOUSEID)){
+                    int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
+                    auto p=trip::touch::normalize(down?e.button.x:e.motion.x,down?e.button.y:e.motion.y,float(ww),float(hh));
+                    if(down&&p)touch.click(*p,true);
+                    if(drag){if(p)touch.motion(*p,(e.motion.state&SDL_BUTTON_LMASK)!=0);else touch.cancel_drag();}
+                }
+            }
             if(dnaOpen&&e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));
@@ -395,6 +409,10 @@ int run(const trip::Options& opts) {
                 }
                 if(k==SDLK_TAB){deckOpen=!deckOpen;matrixOpen=false;continue;}
                 if(k==SDLK_F5){matrixOpen=!matrixOpen;deckOpen=false;continue;}
+                if(k==SDLK_F10){
+                    touch.toggle();app.history.reset();
+                    deckNotice=touch.enabled?"Touch on: click or drag":"Touch off";title();continue;
+                }
                 if(k==SDLK_F8||k==SDLK_F9){
                     int dir=(e.key.mod&SDL_KMOD_SHIFT)?-1:1;
                     if(k==SDLK_F8){
@@ -537,6 +555,8 @@ int run(const trip::Options& opts) {
         }
         evolution.tick(dt,paused,look);
         auto visual=evolution.appearance(look,animationTime);
+        if(dnaOpen||matrixOpen||deckOpen||paused)touch.cancel_drag();
+        touch.tick(float(dt),paused);
         const auto ticks=clocks.slice(dt,paused);
         sceneTime+=ticks.schedule;
         animationTime+=ticks.scene*visual.speed;
@@ -562,13 +582,15 @@ int run(const trip::Options& opts) {
             u.mix_amount=visual.mix;
             float frameHalf=visual.half, frameGlow=visual.glow;
             trip::syn::apply(matrix,envelope.value,u,frameHalf,frameGlow);
+            touch.uniforms(u);
+            const float touchBrush=touch.brush_uniform(u);
             LivingGpu* layer=nullptr;
             if(livingStyle!=trip::living::Style::off){
                 try{
                     if(!living.prepare(app))throw std::runtime_error("Living Geometry textures unavailable");
                     // In Custom mode only a user-selected Warp route can feed dye velocity.
                     const float flowForce=matrix.custom?u.audio_warp/.12f:u.audio_bass;
-                    living.tick(cmd,livingStyle,livingSeed,ticks.living,paused||clocks.living_held(),flowForce);
+                    living.tick(cmd,livingStyle,livingSeed,ticks.living,paused||clocks.living_held(),flowForce,touchBrush);
                     layer=&living;
                 }catch(const std::exception& ex){
                     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());

@@ -6,6 +6,7 @@
     float audioBass; float audioMid; float audioHigh; float onset;
     float zoom; float angle; float layerDepth; float dimensionPad;
     float paletteStyle; float mixScene; float mixAmount; float audioWarp;
+    float4 touches[4];
 };
 static const float PI = 3.14159265359;
 float2 rot(float2 p, float a) { float s=sin(a), c=cos(a); return float2(c*p.x-s*p.y,s*p.x+c*p.y); }
@@ -170,6 +171,15 @@ float4 main(float4 pos : SV_Position) : SV_Target0 {
     float2 p=(pos.xy*2-resolution)/max(resolution.y,1.0);
     float t=time*speed*motion;
     float2 view=p;
+    [unroll] for(int i=0;i<4;i++){
+        float4 hit=touches[i];
+        [branch] if(hit.w>0.){
+            float2 from=p-(hit.xy*2.-1.)*resolution/max(resolution.y,1.);
+            float r=length(from), front=1.42*hit.z;
+            float band=exp(-17.*abs(r-front));
+            view+=from/max(r,.002)*(.071*hit.w*hit.w)*band*sin(27.*(r-front));
+        }
+    }
     if(angle!=0.) view=rot(view,angle);
     if(audioWarp>0.){
         float r=length(view);

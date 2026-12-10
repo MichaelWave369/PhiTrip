@@ -62,6 +62,7 @@ int main(int argc,char** argv){
         const trip::syn::Matrix* routed=nullptr;
         trip::syn::Inputs synthetic{};
         bool showMatrix=false,showDna=false;
+        const trip::touch::Input* gesture=nullptr;
         const std::array<std::string,6> dnaRows{"Slot 1","Slot 2","Enter","4/9","Preview child","Enter"};
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
                        int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1,bool life=false){
@@ -70,6 +71,7 @@ int main(int argc,char** argv){
             u.zoom=zoom;u.angle=angle;u.depth=depth;u.audio_pulse=pulse;
             u.palette_style=float(palette);u.mix_scene=float(mix);u.mix_amount=amount;
             if(routed)trip::syn::apply(*routed,synthetic,u,half,glow);
+            if(gesture)gesture->uniforms(u);
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
             if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow,life?&living:nullptr);
@@ -254,6 +256,23 @@ int main(int argc,char** argv){
         }
         if(inside<=1000||outside||count_delta(panel1,panel2,2)<=20)return 1;
         std::cout<<"Vulkan deck: six distinct palettes, two-formation mix and scoped alpha-blended Control Deck with selection changes passed.\n";
+        {
+            auto world=trip::timeline(0,10);
+            const auto flat=frame(world,.4f,false);
+            trip::touch::Input fx;gesture=&fx;
+            fx.click({.27f,.38f},true);
+            require(frame(world,.4f,false)==flat,"Touch defaults off");
+            fx.toggle();fx.click({.27f,.38f},true);
+            fx.tick(.1f,false);fx.tick(.1f,false);
+            const auto a=frame(world,.4f,false);
+            require(count_delta(a,flat,2)>200,"Pointer ripple changes render");
+            fx.tick(.1f,true);require(a==frame(world,.4f,false),"Pointer ripple freezes");
+            fx.tick(.1f,false);require(a!=frame(world,.4f,false),"Pointer front moves");
+            for(int i=0;i<13;i++)fx.tick(.1f,false);
+            require(frame(world,.4f,false)==flat,"Expired ripple is exact baseline");
+            gesture=nullptr;
+            std::cout<<"Vulkan Touch Reality: local ring, animation, pause, and exact expiry passed.\n";
+        }
         using trip::living::Style;
         constexpr unsigned gw=trip::living::width, gh=trip::living::height;
         require(living.prepare(a),"Living state and composite pipelines");
@@ -261,10 +280,10 @@ int main(int argc,char** argv){
         fieldInfo.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;fieldInfo.size=gw*gh*8;
         std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> field(
             require(SDL_CreateGPUTransferBuffer(a.gpu,&fieldInfo),"Living state readback"),release_buffer);
-        auto read_field=[&](Style style,unsigned seed,int frames,bool paused=false,float force=0,double dt=1./60){
+        auto read_field=[&](Style style,unsigned seed,int frames,bool paused=false,float force=0,double dt=1./60,float brush=0){
             for(int i=0;i<frames;i++){
                 auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Living acquire");
-                living.tick(cmd,style,seed,dt,paused,force);
+                living.tick(cmd,style,seed,dt,paused,force,brush);
                 require(SDL_SubmitGPUCommandBuffer(cmd),"Living submit");
             }
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Living read acquire");
@@ -420,6 +439,27 @@ int main(int argc,char** argv){
             auto sceneHold=c.slice(.1,false);
             require(sceneHold.scene==0&&continued!=read_field(Style::dye_flow,seed,3,false,0,sceneHold.living),"Hold scene while dye restarts its motion");
             std::cout<<"Vulkan Timeweaver: exact reverse retrace, live dye during reverse, independent holds passed.\n";
+        }
+        {
+            living.reset();
+            auto plain=read_field(Style::dye_flow,seed,3);
+            living.reset();
+            const auto packed=trip::touch::pack({.22f,.33f});
+            auto stirred=read_field(Style::dye_flow,seed,3,false,0,1./60,packed);
+            unsigned near=0,far=0;
+            for(unsigned y=0;y<gh;y++)for(unsigned x=0;x<gw;x++){
+                auto i=(y*gw+x)*4;
+                if(std::abs(half(stirred[i])-half(plain[i]))<.005&&
+                   std::abs(half(stirred[i+1])-half(plain[i+1]))<.005)continue;
+                if(std::hypot((x+.5)/gw-.22,(y+.5)/gh-.33)<.26)near++;
+                else far++;
+            }
+            require(near>200&&far==0,"Dye brush is localized and changes stored state");
+            require(stirred==read_field(Style::dye_flow,seed,3,true,0,1./60,packed),"Held dye ignores the brush");
+            require(stirred!=read_field(Style::dye_flow,seed,5),"Dye continues when pointer releases");
+            living.reset();
+            require(plain==read_field(Style::dye_flow,seed,3),"Touch off leaves baseline dye exact");
+            std::cout<<"Vulkan Touch Reality brush: "<<near<<" local changes, no distant changes, held layer and exact no-brush replay passed.\n";
         }
         showDna=true;
         auto dnaPanelA=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,0);

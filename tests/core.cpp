@@ -1,6 +1,7 @@
 #include "core.hpp"
 #include "dna.hpp"
 #include "timeweaver.hpp"
+#include "touch.hpp"
 #include "synesthesia.hpp"
 #include "deck.hpp"
 #include "living.hpp"
@@ -117,6 +118,26 @@ int main(){
         check(c.slice(NAN,false).scene==0&&c.slice(-1,false).living==0);
         c.step_scene(-1);check(c.slice(.1,false).scene==0);
         std::cout<<"Timeweaver: reversible scene clock, independent living clock, forward dwell and full pause passed.\n";
+    }
+    {
+        auto p=touch::normalize(960,270,1920,1080);
+        check(p&&p->x==.5f&&p->y==.25f);
+        check(!touch::normalize(1920,0,1920,1080)&&!touch::normalize(-1,0,100,100)
+              &&!touch::normalize(NAN,0,100,100)&&!touch::normalize(0,0,0,100));
+        check(touch::pack({0,0})==1&&touch::pack({1,1})==1048576&&touch::pack({-1,0})==0);
+        Uniforms u{};u.resolution[0]=1920;u.resolution[1]=1080;
+        touch::Input fx;fx.click(*p,true);fx.uniforms(u);check(u.touches[0][3]==0&&!fx.held);
+        fx.toggle();fx.click(*p,false);check(!fx.held);
+        for(unsigned i=0;i<9;i++)fx.click({.1f*float(i),.25f},true);
+        check(fx.next==1&&fx.held&&fx.brush_uniform(u)==0);
+        fx.motion(*p,true);auto projected=touch::dye_uv(*p,u);
+        check(projected.x==p->x&&projected.y==p->y&&fx.brush_uniform(u)==touch::pack(projected));
+        auto before=fx.pulses[0].age;fx.tick(.10f,true);check(fx.pulses[0].age==before);
+        fx.cancel_drag();check(!fx.held&&fx.brush_uniform(u)==0);
+        for(int i=0;i<13;i++)fx.tick(.1f,false);
+        fx.uniforms(u);check(u.touches[0][3]==0);
+        fx.toggle();check(!fx.enabled&&fx.next==0);
+        std::cout<<"Touch Reality: opt-in, render-normalized bounds, ring limits, pause, expiry and release passed.\n";
     }
     auto small=trail_extent(257,321),big=trail_extent(3840,2160),tall=trail_extent(1080,1920);
     check(small.w==257&&small.h==321&&big.w==1280&&big.h==720);

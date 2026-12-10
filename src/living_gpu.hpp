@@ -45,7 +45,7 @@ struct LivingGpu {
         return true;
     }
     void step(SDL_GPUCommandBuffer* cmd,const trip::living::Recipe& recipe,unsigned seed,
-              bool flow=false,float force=0){
+              bool flow=false,float force=0,float brush=0){
         const unsigned next=current^1u;
         auto pass=target_pass(cmd,state[next]);
         SDL_BindGPUGraphicsPipeline(pass,update);
@@ -54,14 +54,14 @@ struct LivingGpu {
         SDL_BindGPUFragmentSamplers(pass,0,b,2);
         alignas(16) float u[8]{float(trip::living::width),float(trip::living::height),
             float(seed%65536),seeded?1.f:0.f,flow?float(flowFrame):recipe.feed,
-            flow?force:recipe.kill,flow?-4.f:-2.f,0.f};
+            flow?force:recipe.kill,flow?-4.f:-2.f,flow?brush:0.f};
         SDL_PushGPUFragmentUniformData(cmd,0,u,sizeof u);
         SDL_DrawGPUPrimitives(pass,3,1,0,0);
         SDL_EndGPURenderPass(pass);
         current=next;seeded=true;
         if(flow)flowFrame=(flowFrame+1)%trip::living::flow_period;
     }
-    unsigned tick(SDL_GPUCommandBuffer* cmd,trip::living::Style style,unsigned seed,double dt,bool paused,float force=0){
+    unsigned tick(SDL_GPUCommandBuffer* cmd,trip::living::Style style,unsigned seed,double dt,bool paused,float force=0,float brush=0){
         if(style==trip::living::Style::off||!trip::living::valid(int(style)))return 0;
         if(active!=style){reset();active=style;}
         const bool flow=style==trip::living::Style::dye_flow;
@@ -69,7 +69,7 @@ struct LivingGpu {
         force=std::isfinite(force)?std::clamp(force,0.f,1.f):0.f;
         if(!seeded)step(cmd,r,seed,flow);
         const auto n=clock.advance(dt,paused,flow?trip::living::flow_cadence:trip::living::cadence);
-        for(unsigned i=0;i<n;i++)step(cmd,r,seed,flow,force);
+        for(unsigned i=0;i<n;i++)step(cmd,r,seed,flow,force,brush);
         return n;
     }
     void overlay(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,const trip::Uniforms& f){
