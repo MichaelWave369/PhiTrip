@@ -1,8 +1,13 @@
 #include <SDL3/SDL.h>
+#ifndef PHITRIP_GPU_PROOF
 #include <SDL3/SDL_main.h>
+#endif
 #include "core.hpp"
+#include "audio_capture.hpp"
 #include "trip_vert.hpp"
 #include "trip_frag.hpp"
+#include "trip_trails.hpp"
+#include <array>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -17,10 +22,26 @@ struct App {
     SDL_Window* window{};
     SDL_GPUDevice* gpu{};
     SDL_GPUGraphicsPipeline* pipeline{};
+    SDL_GPUTextureFormat format{};
+    SDL_GPUGraphicsPipeline* feedback{};
+    SDL_GPUSampler* sampler{};
+    SDL_GPUTexture* fresh{};
+    std::array<SDL_GPUTexture*,2> trail{};
+    trip::TrailExtent extent{};
+    trip::TrailHistory history{};
     bool claimed=false;
+    void drop_trails(){
+        if(fresh)SDL_ReleaseGPUTexture(gpu,fresh);
+        fresh=nullptr;
+        for(auto& t:trail){if(t)SDL_ReleaseGPUTexture(gpu,t);t=nullptr;}
+        extent={};history.reset();
+    }
     ~App(){
         if(gpu) {
             SDL_WaitForGPUIdle(gpu);
+            drop_trails();
+            if(sampler)SDL_ReleaseGPUSampler(gpu,sampler);
+            if(feedback)SDL_ReleaseGPUGraphicsPipeline(gpu,feedback);
             if(pipeline)SDL_ReleaseGPUGraphicsPipeline(gpu,pipeline);
             if(claimed)SDL_ReleaseWindowFromGPUDevice(gpu,window);
             SDL_DestroyGPUDevice(gpu);
@@ -29,20 +50,21 @@ struct App {
         SDL_Quit();
     }
 };
-SDL_GPUShader* shader(SDL_GPUDevice* gpu, const Uint8* bytes, size_t size, SDL_GPUShaderStage stage) {
+SDL_GPUShader* shader(SDL_GPUDevice* gpu, const Uint8* bytes, size_t size, SDL_GPUShaderStage stage,Uint32 samplers=0) {
     require(size>=20 && size%4==0,"Invalid shader length");
     SDL_GPUShaderCreateInfo info{};
     info.code_size=size;info.code=bytes;
     info.entrypoint="main";info.format=SDL_GPU_SHADERFORMAT_SPIRV;info.stage=stage;
+    info.num_samplers=samplers;
     info.num_uniform_buffers=stage==SDL_GPU_SHADERSTAGE_FRAGMENT?1:0;
     return require(SDL_CreateGPUShader(gpu,&info),"Create shader");
 }
-void create_pipeline(App& app) {
+SDL_GPUGraphicsPipeline* create_pipeline(App& app,bool feedback=false) {
     auto deleter=[&](SDL_GPUShader* s){SDL_ReleaseGPUShader(app.gpu,s);};
     std::unique_ptr<SDL_GPUShader,decltype(deleter)> vs(shader(app.gpu,trip_vert,sizeof trip_vert,SDL_GPU_SHADERSTAGE_VERTEX),deleter);
-    std::unique_ptr<SDL_GPUShader,decltype(deleter)> fs(shader(app.gpu,trip_frag,sizeof trip_frag,SDL_GPU_SHADERSTAGE_FRAGMENT),deleter);
+    std::unique_ptr<SDL_GPUShader,decltype(deleter)> fs(shader(app.gpu,feedback?trip_trails:trip_frag,feedback?sizeof trip_trails:sizeof trip_frag,SDL_GPU_SHADERSTAGE_FRAGMENT,feedback?2:0),deleter);
     SDL_GPUColorTargetDescription target{};
-    target.format=SDL_GetGPUSwapchainTextureFormat(app.gpu,app.window);
+    target.format=app.format;
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader=vs.get();info.fragment_shader=fs.get();
     info.primitive_type=SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -51,9 +73,71 @@ void create_pipeline(App& app) {
     info.multisample_state.sample_count=SDL_GPU_SAMPLECOUNT_1;
     info.target_info.color_target_descriptions=&target;
     info.target_info.num_color_targets=1;
-    app.pipeline=require(SDL_CreateGPUGraphicsPipeline(app.gpu,&info),"Create graphics pipeline");
+    return require(SDL_CreateGPUGraphicsPipeline(app.gpu,&info),"Create graphics pipeline");
 }
-constexpr const char* help="PhiTrip 0.1 | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --frames N /s /c";
+bool prepare_trails(App& a,Uint32 w,Uint32 h){
+    auto e=trip::trail_extent(w,h);
+    if(!e.w||!e.h)return false;
+    if(a.fresh&&a.extent.w==e.w&&a.extent.h==e.h)return true;
+    a.drop_trails();
+    SDL_GPUTextureCreateInfo spec{};
+    spec.type=SDL_GPU_TEXTURETYPE_2D;
+    spec.format=a.format;
+    spec.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if(!SDL_GPUTextureSupportsFormat(a.gpu,spec.format,spec.type,spec.usage))return false;
+    if(!a.feedback)a.feedback=create_pipeline(a,true);
+    if(!a.sampler){
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter=si.mag_filter=SDL_GPU_FILTER_LINEAR;
+        si.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u=si.address_mode_v=si.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        a.sampler=SDL_CreateGPUSampler(a.gpu,&si);
+        if(!a.sampler)return false;
+    }
+    spec.width=e.w;spec.height=e.h;spec.layer_count_or_depth=1;spec.num_levels=1;
+    spec.sample_count=SDL_GPU_SAMPLECOUNT_1;
+    a.fresh=SDL_CreateGPUTexture(a.gpu,&spec);
+    for(auto& t:a.trail)t=SDL_CreateGPUTexture(a.gpu,&spec);
+    if(!a.fresh||!a.trail[0]||!a.trail[1]){a.drop_trails();return false;}
+    a.extent=e;return true;
+}
+SDL_GPURenderPass* target_pass(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest){
+    SDL_GPUColorTargetInfo t{};
+    t.texture=dest;t.load_op=SDL_GPU_LOADOP_DONT_CARE;t.store_op=SDL_GPU_STOREOP_STORE;
+    return SDL_BeginGPURenderPass(cmd,&t,1,nullptr);
+}
+void draw_formation(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest,SDL_GPUGraphicsPipeline* pipe,const trip::Uniforms& u){
+    auto pass=target_pass(cmd,dest);
+    SDL_BindGPUGraphicsPipeline(pass,pipe);
+    SDL_PushGPUFragmentUniformData(cmd,0,&u,sizeof u);
+    SDL_DrawGPUPrimitives(pass,3,1,0,0);
+    SDL_EndGPURenderPass(pass);
+}
+bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w,Uint32 h,
+                 trip::Uniforms u,float dt,bool paused,float halfLife=trip::trail_halves[trip::default_trail_length]){
+    SDL_GPUTexture* result=a.trail[a.history.index];
+    bool update=!paused||!a.history.valid;
+    if(update){
+        u.resolution[0]=float(a.extent.w);u.resolution[1]=float(a.extent.h);
+        draw_formation(cmd,a.fresh,a.pipeline,u);
+        result=a.trail[a.history.next()];
+        alignas(16) float params[8]{float(a.extent.w),float(a.extent.h),std::clamp(dt,.001f,.1f),a.history.valid?1.f:0.f,halfLife,u.audio_mid};
+        auto pass=target_pass(cmd,result);
+        SDL_BindGPUGraphicsPipeline(pass,a.feedback);
+        SDL_GPUTextureSamplerBinding bindings[]{{a.fresh,a.sampler},{a.history.valid?a.trail[a.history.index]:a.fresh,a.sampler}};
+        SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
+        SDL_PushGPUFragmentUniformData(cmd,0,params,sizeof params);
+        SDL_DrawGPUPrimitives(pass,3,1,0,0);
+        SDL_EndGPURenderPass(pass);
+    }
+    SDL_GPUBlitInfo blit{};
+    blit.source.texture=result;blit.source.w=a.extent.w;blit.source.h=a.extent.h;
+    blit.destination.texture=image;blit.destination.w=w;blit.destination.h=h;
+    blit.load_op=SDL_GPU_LOADOP_DONT_CARE;blit.filter=SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(cmd,&blit);
+    return update;
+}
+constexpr const char* help="PhiTrip 0.1 | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -73,9 +157,24 @@ int run(const trip::Options& opts) {
     require(SDL_ClaimWindowForGPUDevice(app.gpu,app.window),"Claim window");
     app.claimed=true;
     require(SDL_SetGPUSwapchainParameters(app.gpu,app.window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,SDL_GPU_PRESENTMODE_VSYNC),"Set vsync");
-    create_pipeline(app);
-    bool running=true,paused=false;
-    float speed=.8f,quality=saver?.45f:.8f,hue=0,moveX=0,moveY=0;
+    app.format=SDL_GetGPUSwapchainTextureFormat(app.gpu,app.window);
+    app.pipeline=create_pipeline(app);
+    bool running=true,paused=false,trails=opts.trails;
+    int trailFrames=0;
+    float quality=saver?.45f:.8f,hue=0,moveX=0,moveY=0;
+    int speedStep=trip::speed_default,lengthStep=trip::default_trail_length;
+    auto symmetry=trip::Symmetry::off;
+    trip::audio::Capture audio;
+    trip::audio::Bands music;
+    auto audioState=audio.status();
+    auto title=[&]{
+        if(saver)return;
+        char caption[160]{};
+        SDL_snprintf(caption,sizeof caption,"PhiTrip | Speed %.1fx | Trails %s (%.2fs) | Symmetry: %s | Audio: %s",
+            trip::animation_speed(speedStep),trails?"on":"off",trip::trail_halves[lengthStep],trip::symmetry_names[int(symmetry)],trip::audio::label(audioState));
+        SDL_SetWindowTitle(app.window,caption);
+    };
+    title();
     int chosen=opts.scene,frames=0;
     double sceneTime=0,animationTime=0;
     const Uint64 start=SDL_GetTicksNS();
@@ -95,39 +194,82 @@ int run(const trip::Options& opts) {
                 }
                 if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.type==SDL_EVENT_KEY_DOWN||e.type==SDL_EVENT_MOUSE_WHEEL)running=false;
             }
-            if(e.type==SDL_EVENT_KEY_DOWN&&!e.key.repeat){
+            if(e.type==SDL_EVENT_KEY_DOWN){
                 auto k=e.key.key;
+                if(e.key.repeat&&k!=SDLK_PLUS&&k!=SDLK_EQUALS&&k!=SDLK_MINUS&&
+                   k!=SDLK_LEFTBRACKET&&k!=SDLK_RIGHTBRACKET)continue;
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
-                if(k>=SDLK_1&&k<=SDLK_9)chosen=int(k-SDLK_1);
-                if(k==SDLK_0){chosen=-1;sceneTime=0;}
+                if(k==SDLK_A){
+                    auto status=audio.status();
+                    if(status==trip::audio::Status::active||status==trip::audio::Status::starting){
+                        audio.stop();music={};app.history.reset();
+                    }else{
+                        audio.stop();audio.start();
+                    }
+                    audioState=audio.status();title();
+                }
+                if(k>=SDLK_1&&k<=SDLK_9){
+                    int next=int(k-SDLK_1);
+                    if(next!=chosen)app.history.reset();
+                    chosen=next;
+                }
+                if(k==SDLK_0){chosen=-1;sceneTime=0;app.history.reset();}
+                if(k==SDLK_T){
+                    trails=!trails;
+                    if(!trails)app.drop_trails();
+                    SDL_Log("Liquid Trails %s",trails?"on":"off");
+                    title();
+                }
+                if(k==SDLK_LEFTBRACKET||k==SDLK_RIGHTBRACKET){
+                    lengthStep=trip::step_trail(lengthStep,k==SDLK_RIGHTBRACKET?1:-1);
+                    title();
+                }
+                if(k==SDLK_S){
+                    symmetry=trip::next_symmetry(symmetry);
+                    app.history.reset();
+                    title();
+                }
                 if(k==SDLK_SPACE)paused=!paused;
-                if(k==SDLK_EQUALS||k==SDLK_PLUS)speed=std::min(2.0f,speed+.1f);
-                if(k==SDLK_MINUS)speed=std::max(.1f,speed-.1f);
+                if(k==SDLK_EQUALS||k==SDLK_PLUS||k==SDLK_MINUS){
+                    speedStep=trip::step_speed(speedStep,k==SDLK_MINUS?-1:1);
+                    title();
+                }
                 if(k==SDLK_Q)quality=quality>.8f?.25f:quality>.4f?1.f:.55f;
                 if(k==SDLK_H)hue=std::fmod(hue+.1f,1.f);
                 if(k==SDLK_F)SDL_SetWindowFullscreen(app.window,!(SDL_GetWindowFlags(app.window)&SDL_WINDOW_FULLSCREEN));
             }
         }
         if(!running)break;
-        if(!paused){sceneTime+=dt;animationTime+=dt*speed;}
+        auto currentAudio=audio.status();
+        if(currentAudio!=audioState){audioState=currentAudio;title();}
+        if(currentAudio!=trip::audio::Status::active)music={};
+        else if(!paused)music=audio.levels();
+        if(!paused){sceneTime+=dt;animationTime+=dt*trip::animation_speed(speedStep);}
         SDL_GPUCommandBuffer* cmd=require(SDL_AcquireGPUCommandBuffer(app.gpu),"Acquire command buffer");
         SDL_GPUTexture* image=nullptr;Uint32 w=0,h=0;
         if(!SDL_WaitAndAcquireGPUSwapchainTexture(cmd,app.window,&image,&w,&h)){
             SDL_CancelGPUCommandBuffer(cmd);require(false,"Acquire swapchain");
         }
+        bool updated=false;
         if(image){
             auto s=trip::timeline(sceneTime,chosen);
-            trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,hue,1.f,{0,0}};
-            SDL_GPUColorTargetInfo target{};
-            target.texture=image;target.load_op=SDL_GPU_LOADOP_DONT_CARE;target.store_op=SDL_GPU_STOREOP_STORE;
-            auto pass=SDL_BeginGPURenderPass(cmd,&target,1,nullptr);
-            SDL_BindGPUGraphicsPipeline(pass,app.pipeline);
-            SDL_PushGPUFragmentUniformData(cmd,0,&u,sizeof u);
-            SDL_DrawGPUPrimitives(pass,3,1,0,0);
-            SDL_EndGPURenderPass(pass);
+            trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,hue,1.f,float(symmetry),0.f};
+            u.audio_bass=music.bass;u.audio_mid=music.mid;u.audio_high=music.high;
+            bool use_trails=false;
+            if(trails){
+                try{use_trails=prepare_trails(app,w,h);}
+                catch(const std::exception& e){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Trails: %s",e.what());}
+                if(!use_trails){
+                    app.drop_trails();trails=false;title();
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Liquid Trails unavailable; using original rendering.");
+                }
+            }else if(app.fresh)app.drop_trails();
+            if(use_trails)updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,trip::trail_halves[lengthStep]);
+            else draw_formation(cmd,image,app.pipeline,u);
         }
         require(SDL_SubmitGPUCommandBuffer(cmd),"Submit GPU commands");
+        if(updated){app.history.submitted();trailFrames++;}
         if(image){frames++;reportFrames++;}
         if(opts.frames>0&&frames>=opts.frames)running=false;
         Uint64 now=SDL_GetTicksNS();
@@ -140,11 +282,15 @@ int run(const trip::Options& opts) {
     }
     if(opts.frames>0){
         require(frames>=opts.frames,"Smoke test ended before target frames");
-        SDL_Log("Smoke test: %d submitted swapchain frames",frames);
+        require(SDL_WaitForGPUIdle(app.gpu),"Wait for smoke test");
+        if(opts.trails)
+            require(trailFrames==frames,"Liquid Trails smoke did not exercise every feedback frame");
+        SDL_Log("Smoke test: %d completed frames; %d Liquid Trails updates",frames,trailFrames);
     }
     return 0;
 }
 }
+#ifndef PHITRIP_GPU_PROOF
 int main(int argc,char** argv){
     trip::Options opts;
     if(!trip::parse(argc,argv,opts)){std::cerr<<help<<"\n";return 2;}
@@ -155,3 +301,5 @@ int main(int argc,char** argv){
         return 1;
     }
 }
+
+#endif

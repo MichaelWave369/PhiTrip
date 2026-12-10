@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string_view>
 #include <charconv>
@@ -20,22 +21,46 @@ inline Scene timeline(double seconds, int selected = -1) {
 struct alignas(16) Uniforms {
     float resolution[2], time, speed;
     float scene_a, scene_b, blend, quality;
-    float hue, motion, padding[2];
+    float hue, motion, symmetry, padding;
+    float audio_bass=0, audio_mid=0, audio_high=0, audio_pad=0;
 };
-static_assert(sizeof(Uniforms)==48);
+static_assert(sizeof(Uniforms)==64);
 inline bool number(std::string_view s, int& n) {
     auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
     return ec==std::errc{} && end==s.data()+s.size();
 }
+constexpr int speed_min=1, speed_max=40, speed_default=8;
+inline constexpr int step_speed(int current,int direction) {return std::clamp(current+direction,speed_min,speed_max);}
+inline constexpr float animation_speed(int step){return float(step)/10.f;}
+inline constexpr std::array<float,6> trail_halves{.1f,.2f,.4f,.8f,1.6f,3.2f};
+constexpr int default_trail_length=2;
+inline constexpr int step_trail(int current,int direction) {return std::clamp(current+direction,0,int(trail_halves.size())-1);}
+enum class Symmetry{off,double_mirror,quad,spiral,hex};
+inline constexpr std::array<const char*,5> symmetry_names{"Off","Double","Quad","Spiral","Hex"};
+inline constexpr Symmetry next_symmetry(Symmetry s){return Symmetry((int(s)+1)%int(symmetry_names.size()));}
+struct TrailExtent{uint32_t w,h;};
+inline TrailExtent trail_extent(uint32_t w,uint32_t h){
+    if(!w||!h)return {};
+    const double f=std::min({1.,1280./w,720./h});
+    return {std::max(1u,uint32_t(w*f)),std::max(1u,uint32_t(h*f))};
+}
+struct TrailHistory{
+    unsigned index=0;bool valid=false;
+    unsigned next() const{return index^1u;}
+    void submitted(){index=next();valid=true;}
+    void reset(){index=0;valid=false;}
+};
 enum class Mode { live, saver, config, preview, test, help };
-struct Options { Mode mode=Mode::live; int fps=60, scene=-1, frames=0; bool fullscreen=false; };
+struct Options { Mode mode=Mode::live; int fps=60, scene=-1, frames=0; bool fullscreen=false, trails=false; };
 inline bool parse(int argc, char** argv, Options& o) {
+    bool system_mode=false;
     for(int i=1;i<argc;i++){
         std::string_view a=argv[i];
-        if(a=="/s"||a=="/S"||a=="--saver"){o.mode=Mode::saver;o.fullscreen=true;o.fps=30;}
-        else if(a=="/c"||a=="/C"||a.starts_with("/c:")||a.starts_with("/C:")) o.mode=Mode::config;
-        else if(a=="/p"||a=="/P"||a.starts_with("/p:")||a.starts_with("/P:")) {o.mode=Mode::preview; if(a.size()==2&&i+1<argc)i++;}
+        if(a=="/s"||a=="/S"||a=="--saver"){system_mode=true;o.mode=Mode::saver;o.fullscreen=true;o.fps=30;}
+        else if(a=="/c"||a=="/C"||a.starts_with("/c:")||a.starts_with("/C:")) {system_mode=true;o.mode=Mode::config;}
+        else if(a=="/p"||a=="/P"||a.starts_with("/p:")||a.starts_with("/P:")) {system_mode=true;o.mode=Mode::preview; if(a.size()==2&&i+1<argc)i++;}
         else if(a=="--fullscreen")o.fullscreen=true;
+        else if(a=="--trails")o.trails=true;
         else if(a=="--help"||a=="-h")o.mode=Mode::help;
         else if(a=="--fps"||a=="--scene"||a=="--frames"){
             int n=0; if(++i>=argc||!number(argv[i],n))return false;
@@ -44,6 +69,7 @@ inline bool parse(int argc, char** argv, Options& o) {
             else {if(n<1||n>100000)return false;o.frames=n;o.mode=Mode::test;}
         } else return false;
     }
+    if(o.trails&&system_mode)return false;
     return true;
 }
 }
