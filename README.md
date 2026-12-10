@@ -229,3 +229,19 @@ over the dye. Changing formation does not reset the underlying dye field.
 
 Favorites store the layer and seed, not the live dye field or audio state.
 Older favorites remain readable. A favorite using Dye Flow needs R0.10 or later.
+
+
+## R0.11 Visual DNA
+
+Save two looks to different favorite slots (**U** selects a slot, **P** saves it).
+Press **F7**, select Parent A and B with the arrow keys or click their rows,
+then choose **Breed** and press Enter. Offspring cycles through nine variations.
+Preview starts an audition; close with **F7** or **Esc** to restore the prior recipe.
+Simulation and trail history restart when a recipe is previewed or restored.
+
+**Save to free slot** publishes the selected offspring only to an empty slot
+from 2 to 9, reserving slot 1 for legacy compatibility. It never replaces an
+existing favorite. The file contains both exact parent recipes, their slot
+numbers, the seed and offspring index, so it can be reopened without the
+original parent slots. Saving requires a filesystem that supports hard links.
+Normal favorites remain compatible; the Visual DNA recipe needs R0.11 or newer.

@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "dna.hpp"
 #include "synesthesia.hpp"
 #include "deck.hpp"
 #include "living.hpp"
@@ -75,6 +76,24 @@ int main(){
         trip::audio::Reading r{};r.rhythm.pulse=.9f;
         check(syn::read(r,0,false)[3]==0&&syn::read(r,0,true)[3]==.9f);
         std::cout<<"Synesthesia: classic bypass, routing, hit bounds, smoothing, pause and audio-off reset passed.\n";
+    }
+    {
+        dna::Record r; r.family.seed=0xfedcba98u;r.family.slotA=2;r.family.slotB=6;
+        r.family.a.look.scene=11;r.family.a.look.speed=2;r.family.a.look.symmetry=4;r.family.a.layer=living::Style::dye_flow;
+        r.family.b.look.scene=4;r.family.b.look.speed=38;r.family.b.look.palette=5;
+        std::array<bool,10> hues{};
+        for(unsigned i=0;i<dna::children;i++){
+            r.index=i;
+            auto original=r;auto kid=dna::child(r);check(r==original);
+            check(!hues[kid.look.hue]);hues[kid.look.hue]=true;
+            check(kid.look.scene==(i%2?4:11)&&kid.look.palette==(i%2?0:5));
+            dna::Record reopened;
+            check(dna::decode(dna::encode(r),reopened)&&reopened==r&&dna::child(reopened)==kid);
+            canvas::Favorite f;check(dna::decode_favorite(dna::encode(r),f)&&f==kid);
+            check(!dna::decode(dna::encode(r)+"garbage",reopened)&&reopened==r);
+        }
+        r.family.slotB=r.family.slotA;dna::Record out;check(!dna::decode(dna::encode(r),out));
+        std::cout<<"Visual DNA: nine deterministic children, bounded lineage and malformed refusal passed.\n";
     }
     auto small=trail_extent(257,321),big=trail_extent(3840,2160),tall=trail_extent(1080,1920);
     check(small.w==257&&small.h==321&&big.w==1280&&big.h==720);
