@@ -269,3 +269,17 @@ deposit dye. A stationary click does not paint dye. Trails can retain the
 visual echo with **T**. **Space** pauses the interaction, and a held living
 clock keeps dye frozen. Pointer input is ignored by the art while a control
 panel is open. Mouse input is session-only; nothing is recorded or saved.
+
+
+## R0.14 Holographic Canvas
+
+**F4**, then **4** opens **Prism Observatory** in New Worlds. Right-drag orbits
+the camera; the wheel dollies and **F11** resets the view. Left-click still
+makes a ripple if **F10** is enabled. The original nine Classic formations
+and the existing New Worlds slots are preserved.
+
+The Observatory traces perspective rays through a beveled prism, cutouts,
+a core, orbiting rings, and a ground plane. Surface normals, shading and
+occlusion are computed in 3D. It is a monoscopic desktop scene: not a
+hologram, stereoscopic mode, or Quest/OpenXR integration. Camera changes
+are session-only. **Q** lowers shader work if needed.

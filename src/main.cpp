@@ -7,6 +7,7 @@
 #include "dna.hpp"
 #include "timeweaver.hpp"
 #include "touch.hpp"
+#include "holographic.hpp"
 #include "deck.hpp"
 #include "canvas.hpp"
 #include "display_route.hpp"
@@ -175,7 +176,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.13 | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.14 | F4 then 4 Prism Observatory | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-4), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..13 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -218,6 +219,7 @@ int run(const trip::Options& opts) {
     int matrixRow=0,matrixCol=0;
     trip::weaver::Clocks clocks;
     trip::touch::Input touch;
+    trip::holo::Orbit orbit;
     bool dnaOpen=false;
     int dnaRow=0;
     unsigned parentA=0,parentB=1,childIndex=0;
@@ -350,6 +352,21 @@ int run(const trip::Options& opts) {
             }
             if(e.type==SDL_EVENT_WINDOW_FOCUS_LOST||e.type==SDL_EVENT_WINDOW_MOUSE_LEAVE||
                 (e.type==SDL_EVENT_MOUSE_BUTTON_UP&&e.button.button==SDL_BUTTON_LEFT))touch.cancel_drag();
+            const auto sceneAtInput=trip::timeline(sceneTime,chosen);
+            const bool in3D=!saver&&!paused&&!dnaOpen&&!matrixOpen&&!deckOpen&&
+                orbit.available(sceneAtInput,mix,mix<0?0.f:trip::deck::mixAmounts[mixAmount]);
+            if(!in3D||e.type==SDL_EVENT_WINDOW_FOCUS_LOST||e.type==SDL_EVENT_WINDOW_MOUSE_LEAVE||
+               (e.type==SDL_EVENT_MOUSE_BUTTON_UP&&e.button.button==SDL_BUTTON_RIGHT))orbit.dragging=false;
+            if(in3D){
+                if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_RIGHT&&
+                    e.button.which!=SDL_TOUCH_MOUSEID)orbit.dragging=true;
+                if(e.type==SDL_EVENT_MOUSE_MOTION&&orbit.dragging&&e.motion.which!=SDL_TOUCH_MOUSEID){
+                    if(e.motion.state&SDL_BUTTON_RMASK)orbit.move(e.motion.xrel,e.motion.yrel);
+                    else orbit.dragging=false;
+                }
+                if(e.type==SDL_EVENT_MOUSE_WHEEL&&e.wheel.which!=SDL_TOUCH_MOUSEID)
+                    orbit.dolly(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e.wheel.y:e.wheel.y);
+            }
             if(touch.enabled&&!saver&&!paused&&!dnaOpen&&!matrixOpen&&!deckOpen){
                 const bool down=e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT;
                 const bool drag=e.type==SDL_EVENT_MOUSE_MOTION&&touch.held;
@@ -409,6 +426,10 @@ int run(const trip::Options& opts) {
                 }
                 if(k==SDLK_TAB){deckOpen=!deckOpen;matrixOpen=false;continue;}
                 if(k==SDLK_F5){matrixOpen=!matrixOpen;deckOpen=false;continue;}
+                if(k==SDLK_F11){
+                    if(in3D){orbit={};app.history.reset();}
+                    continue;
+                }
                 if(k==SDLK_F10){
                     touch.toggle();app.history.reset();
                     deckNotice=touch.enabled?"Touch on: click or drag":"Touch off";title();continue;
@@ -445,7 +466,7 @@ int run(const trip::Options& opts) {
                 if(k==SDLK_F4){
                     chosen=trip::toggle_bank(chosen);sceneTime=0;mix=-1;
                     evolution.stop();evolution.forget_glide();app.history.reset();
-                    deckNotice=trip::worlds_bank(chosen)?"New Worlds: 1-3":"Classic: 1-9";
+                    deckNotice=trip::worlds_bank(chosen)?"New Worlds: 1-4":"Classic: 1-9";
                     title();continue;
                 }
                 if(k==SDLK_F3){
@@ -583,6 +604,7 @@ int run(const trip::Options& opts) {
             float frameHalf=visual.half, frameGlow=visual.glow;
             trip::syn::apply(matrix,envelope.value,u,frameHalf,frameGlow);
             touch.uniforms(u);
+            orbit.uniforms(u);
             const float touchBrush=touch.brush_uniform(u);
             LivingGpu* layer=nullptr;
             if(livingStyle!=trip::living::Style::off){

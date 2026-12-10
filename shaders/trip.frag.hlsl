@@ -7,6 +7,7 @@
     float zoom; float angle; float layerDepth; float dimensionPad;
     float paletteStyle; float mixScene; float mixAmount; float audioWarp;
     float4 touches[4];
+    float4 holoCamera;
 };
 static const float PI = 3.14159265359;
 float2 rot(float2 p, float a) { float s=sin(a), c=cos(a); return float2(c*p.x-s*p.y,s*p.x+c*p.y); }
@@ -60,6 +61,81 @@ float3 mandelverse(float2 p,float t){
         travel+=max(.004,.82*field.x);
     }
     return sky+palette(.68+.12*mist,hue)*min(.48,mist);
+}
+float boxSdf(float3 p,float3 extent){
+    float3 q=abs(p)-extent;
+    return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);
+}
+float2 prismMap(float3 p,float t){
+    // World-space signed distance and material ID; object and tracks rotate independently.
+    float3 q=p;
+    q.xz=rot(q.xz,.33*t);
+    q.xy=rot(q.xy,.30+.19*sin(t*.42));
+    float shell=max(boxSdf(q,float3(.53,.53,.53))-.11,.335-length(q.yz));
+    shell=max(shell,.335-length(q.xz));shell=max(shell,.335-length(q.xy));
+    float gem=abs(q.x)+abs(q.y)+abs(q.z)-.43;
+    gem*=.57735027;
+    float3 ring=p;
+    ring.yz=rot(ring.yz,.55+t*.19);
+    float orbitA=length(float2(length(ring.xz)-1.035,ring.y))-.040;
+    ring.xy=rot(ring.xy,.96);
+    float orbitB=length(float2(length(ring.xy)-1.125,ring.z))-.034;
+    float2 hit=float2(shell,1.);
+    if(gem<hit.x)hit=float2(gem,2.);
+    if(orbitA<hit.x)hit=float2(orbitA,3.);
+    if(orbitB<hit.x)hit=float2(orbitB,4.);
+    return hit;
+}
+float3 prismNormal(float3 p,float t){
+    const float e=.002;
+    const float3 a=float3(1,-1,-1), b=float3(-1,-1,1), c=float3(-1,1,-1), d=float3(1,1,1);
+    return normalize(a*prismMap(p+a*e,t).x+b*prismMap(p+b*e,t).x+
+                     c*prismMap(p+c*e,t).x+d*prismMap(p+d*e,t).x);
+}
+float3 observatory(float2 p,float t){
+    float sy=sin(holoCamera.x),cy=cos(holoCamera.x),sp=sin(holoCamera.y),cp=cos(holoCamera.y);
+    float3 eye=max(holoCamera.z,2.4)*float3(sy*cp,sp,cy*cp);
+    float3 forward=normalize(-eye);
+    float3 right=normalize(cross(forward,float3(0,1,0)));
+    float3 up=cross(right,forward);
+    float3 ray=normalize(forward*1.55+right*p.x-up*p.y);
+    float ground=ray.y<-.001?(-1.09-eye.y)/ray.y:100.;
+    float3 sky=float3(.018,.023,.052)+.058*palette(.59+.2*ray.y,hue);
+    float3 pixel=sky;
+    if(ground<17.){
+        float3 gp=eye+ground*ray;
+        float2 f=abs(frac(gp.xz*1.65+.5)-.5);
+        float grid=1.-smoothstep(.012,.053,min(f.x,f.y));
+        float dist=length(gp.xz);
+        float baseGlow=exp(-1.28*dist);
+        pixel=lerp(float3(.017,.026,.048)+.10*baseGlow*palette(.72,hue),sky,smoothstep(4.,17.,ground));
+        pixel+=palette(.66+.13*dist,hue)*grid*.15*exp(-.19*ground);
+    }
+    // Skip empty rays and stop before the analytic ground plane, so the floor
+    // and the solid objects occlude one another in the same 3D coordinate space.
+    float b=dot(eye,ray),disc=b*b-dot(eye,eye)+1.60;
+    if(disc<=0.)return pixel;
+    float end=min(-b+sqrt(disc),ground);
+    float travel=max(0.,-b-sqrt(disc));
+    int budget=int(26.+22.*saturate(quality));
+    [loop] for(int i=0;i<48;i++){
+        if(i>=budget||travel>end)break;
+        float3 surfacePos=eye+travel*ray;
+        float2 hit=prismMap(surfacePos,t);
+        if(hit.x<.0024){
+            float3 n=prismNormal(surfacePos,t);
+            float3 lamp=normalize(float3(-.65,.88,.55));
+            float diffuse=max(0.,dot(n,lamp));
+            float rim=pow(1.-saturate(dot(n,-ray)),2.3);
+            float spec=pow(max(0.,dot(reflect(-lamp,n),-ray)),24.);
+            float3 mat=palette(hit.y*.21+.13*surfacePos.y+.02*t,hue);
+            float emit=hit.y>1.5?.30:.055;
+            pixel=mat*(.16+.54*diffuse+emit)+rim*.29*mat+spec*.45;
+            break;
+        }
+        travel+=max(.003,.82*hit.x);
+    }
+    return pixel;
 }
 float3 formation(float2 p, float t, int mode) {
     float r=length(p), a=atan2(p.y,p.x), v=0, light=0;
@@ -146,6 +222,8 @@ float3 formation(float2 p, float t, int mode) {
             exp(-84.*dot(g,g));
         float3 plume=palette(.08+arc*.10+ringRadius*.14+t*.03,hue);
         return shade*(plume*(disk*.86+halo*.12)+(.65*stars).xxx)+palette(.24+arc*.07,hue)*rim*.61;
+    } else if(mode==12){ // Prism Observatory: perspective rays through world-space geometry.
+        return observatory(p,t);
     } else { // Confluence
         q=rot(p,t*.1); float field=sin(q.x*10+sin(q.y*7+t*.4))+cos(q.y*10-sin(q.x*7-t*.4));
         float rings=sin(r*23-2*cos(a*6)-t);
