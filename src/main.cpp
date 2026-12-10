@@ -171,7 +171,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.7 | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.8 | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -229,8 +229,8 @@ int run(const trip::Options& opts) {
         else SDL_snprintf(resonance,sizeof resonance," | B:%.1fx N:%s",
                 trip::audio::sensitivity[sensitivity],beatRipples?"On":"Off");
         const auto life=trip::living::recipes[int(livingStyle)].name;
-        auto evo=std::string("PhiTrip | ")+(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
-        SDL_SetWindowTitle(app.window,(evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
+        auto evo=std::string(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
+        SDL_SetWindowTitle(app.window,(std::string("PhiTrip | ")+(trip::worlds_bank(chosen)?"New Worlds":"Classic")+" | "+trip::deck::value(look,0)+" | "+evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
             " | MIDI: "+midi.label()+" | "+(caption+10)+resonance).c_str());
     };
     title();
@@ -307,6 +307,12 @@ int run(const trip::Options& opts) {
                     if(e.key.mod&SDL_KMOD_SHIFT)midi.stop();else midi.cycle_input();
                     deckNotice="MIDI: "+midi.label();title();continue;
                 }
+                if(k==SDLK_F4){
+                    chosen=trip::toggle_bank(chosen);sceneTime=0;mix=-1;
+                    evolution.stop();evolution.forget_glide();app.history.reset();
+                    deckNotice=trip::worlds_bank(chosen)?"New Worlds: 1-3":"Classic: 1-9";
+                    title();continue;
+                }
                 if(k==SDLK_F3){
                     deckNotice=trip::immersion::relocate(app.window,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);
                     SDL_Log("%s",deckNotice.c_str());title();continue;
@@ -337,16 +343,16 @@ int run(const trip::Options& opts) {
                 if(k==SDLK_C){action(10,1);continue;}
                 if(k==SDLK_M){
                     auto current=trip::timeline(sceneTime,chosen).a;
-                    mix=mix<0?(current+1)%trip::scenes:-1;app.history.reset();continue;
+                    mix=mix<0?trip::next_in_bank(current):-1;app.history.reset();continue;
                 }
                 if(k==SDLK_X){
                     // Randomize the look, never playback capture or application state.
                     std::mt19937 rng{Uint32(SDL_GetTicksNS())};
                     auto pick=[&](int lo,int hi){return std::uniform_int_distribution<int>(lo,hi)(rng);};
-                    chosen=pick(0,8);symmetry=pick(0,4);trails=1;effect=pick(0,9);
+                    chosen=trip::bank_pick(chosen,pick(0,trip::bank_count(chosen)-1));symmetry=pick(0,4);trails=1;effect=pick(0,9);
                     lengthStep=pick(1,4);speedStep=pick(5,14);glow=pick(0,2);zoom=pick(0,3);
                     rotation=pick(0,2);depth=pick(0,2);palette=pick(0,5);hue=pick(0,9);
-                    mix=pick(-1,8);mixAmount=pick(0,2);
+                    mix=pick(-1,trip::bank_count(chosen)-1);if(mix>=0)mix=trip::bank_pick(chosen,mix);mixAmount=pick(0,2);
                     app.history.reset();sceneTime=0;deckNotice="New look";title();continue;
                 }
                 if(k==SDLK_A){
@@ -359,11 +365,10 @@ int run(const trip::Options& opts) {
                     audioState=audio.status();title();
                 }
                 if(k>=SDLK_1&&k<=SDLK_9){
-                    int next=int(k-SDLK_1);
-                    if(next!=chosen)app.history.reset();
-                    chosen=next;
+                    int next=trip::bank_pick(chosen,int(k-SDLK_1));
+                    if(next!=chosen){chosen=next;sceneTime=0;app.history.reset();title();}
                 }
-                if(k==SDLK_0){chosen=-1;sceneTime=0;app.history.reset();}
+                if(k==SDLK_0){chosen=trip::bank_auto(chosen);sceneTime=0;app.history.reset();title();}
                 if(k==SDLK_T){
                     trails=!trails;
                     if(!trails)app.drop_trails();

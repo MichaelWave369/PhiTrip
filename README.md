@@ -183,3 +183,19 @@ HDR and eventually optional VR. No performance superiority is claimed until
 matched workloads are benchmarked.
 
 Ledger Above Ego. Truth Above Slop.
+
+
+## R0.8 New Worlds (first three formations)
+
+**F4** switches between the original nine and New Worlds. In New Worlds,
+**1** is Mandelverse, **2** is Magnetosphere, **3** is Singularity.
+Keys **4–9** are reserved in this bank. **0** autoplays only the active bank.
+Direct launch: `--scene 10`, `--scene 11`, or `--scene 12`.
+
+Mandelverse is a bounded raymarch through a 3D folded fractal, not stereoscopic VR.
+Magnetosphere traces procedural field ribbons; it is not a magnetic simulation.
+Singularity bends a procedural starfield around an abstract accretion disk;
+it is not a physical lensing simulation. Existing trails, symmetry, audio,
+palettes and depth are still available. **Q** reduces shader work if needed.
+Old favorites still load; favorites saved with a New Worlds scene or mix
+require this or a later compatible build. No new audio capture permissions.

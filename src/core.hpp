@@ -7,16 +7,25 @@
 #include <cstdint>
 
 namespace trip {
-constexpr int scenes = 9;
+constexpr int scenes = 9, new_worlds = 3, total_scenes = scenes + new_worlds;
+constexpr int classic_auto = -1, worlds_auto = -2;
+constexpr bool worlds_bank(int selected){return selected == worlds_auto || selected >= scenes;}
+constexpr int bank_start(int selected){return worlds_bank(selected) ? scenes : 0;}
+constexpr int bank_count(int selected){return worlds_bank(selected) ? new_worlds : scenes;}
+constexpr int bank_auto(int selected){return worlds_bank(selected) ? worlds_auto : classic_auto;}
+constexpr int toggle_bank(int selected){return worlds_bank(selected) ? classic_auto : worlds_auto;}
+constexpr int bank_pick(int selected,int slot){return slot>=0 && slot<bank_count(selected) ? bank_start(selected)+slot : selected;}
+constexpr int next_in_bank(int selected){return bank_start(selected)+(selected-bank_start(selected)+1)%bank_count(selected);}
 constexpr double dwell = 36.0, transition = 6.0;
 struct Scene { int a, b; float blend; };
 inline Scene timeline(double seconds, int selected = -1) {
-    if (selected >= 0) { int i = selected % scenes; return {i,i,0}; }
+    if (selected >= 0) { int i = selected % total_scenes; return {i,i,0}; }
     if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
-    double cycle = std::fmod(seconds, dwell * scenes);
+    const int first=bank_start(selected), count=bank_count(selected);
+    double cycle = std::fmod(seconds, dwell * count);
     int a = static_cast<int>(cycle / dwell);
     double x = std::clamp((std::fmod(cycle,dwell)-(dwell-transition))/transition,0.0,1.0);
-    return {a,(a+1)%scenes,static_cast<float>(x*x*(3-2*x))};
+    return {first+a,first+(a+1)%count,static_cast<float>(x*x*(3-2*x))};
 }
 struct alignas(16) Uniforms {
     float resolution[2], time, speed;
@@ -75,7 +84,7 @@ inline bool parse(int argc, char** argv, Options& o) {
         else if(a=="--fps"||a=="--scene"||a=="--frames"){
             int n=0; if(++i>=argc||!number(argv[i],n))return false;
             if(a=="--fps"){if(n<15||n>240)return false;o.fps=n;}
-            else if(a=="--scene"){if(n<1||n>scenes)return false;o.scene=n-1;}
+            else if(a=="--scene"){if(n<1||n>total_scenes)return false;o.scene=n-1;}
             else {if(n<1||n>100000)return false;o.frames=n;o.mode=Mode::test;}
         } else return false;
     }

@@ -10,17 +10,17 @@ struct Look {
 };
 struct Field {const char* label; int Look::*key; int low,high;};
 inline constexpr std::array fields{
-    Field{"Formation",&Look::scene,-1,8},Field{"Symmetry",&Look::symmetry,0,4},
+    Field{"Formation",&Look::scene,worlds_auto,total_scenes-1},Field{"Symmetry",&Look::symmetry,0,4},
     Field{"Trails",&Look::trails,0,1},Field{"Feedback",&Look::feedback,0,9},
     Field{"Trail half-life",&Look::length,0,5},Field{"Animation speed",&Look::speed,1,40},
     Field{"Glow",&Look::glow,0,3},Field{"Zoom",&Look::zoom,0,3},
     Field{"Rotation",&Look::rotation,0,2},Field{"Layered depth",&Look::depth,0,2},
     Field{"Palette",&Look::palette,0,5},Field{"Hue offset",&Look::hue,0,9},
-    Field{"Mix formation",&Look::mix,-1,8},Field{"Mix amount",&Look::mixAmount,0,2},
+    Field{"Mix formation",&Look::mix,-1,total_scenes-1},Field{"Mix amount",&Look::mixAmount,0,2},
     Field{"Audio sensitivity",&Look::sensitivity,0,3},Field{"Beat ripples",&Look::ripples,0,1}
 };
-inline constexpr std::array<const char*,9> scenes{"Nested Pockets","Fractal Orbit","Liquid Interference","Orbital Particles",
-    "Resonant Geometry","Recursive Kaleidoscope","Spectral Interference","Endless Tunnel","Confluence"};
+inline constexpr std::array<const char*,total_scenes> scenes{"Nested Pockets","Fractal Orbit","Liquid Interference","Orbital Particles",
+    "Resonant Geometry","Recursive Kaleidoscope","Spectral Interference","Endless Tunnel","Confluence","Mandelverse","Magnetosphere","Singularity"};
 inline constexpr std::array<const char*,6> palettes{"Original","Ocean","Ember","Ultraviolet","Bio Glow","Noir"};
 inline constexpr std::array<float,3> mixAmounts{.25f,.5f,.75f};
 inline constexpr int width=384, height=490,rowY=62,rowH=18,rowCount=int(fields.size())+7;
@@ -30,7 +30,13 @@ inline void step(Look& look,int row,int dir){
     if(row<0||row>=int(fields.size()))return;
     const auto f=fields[row];
     int& v=look.*f.key;
-    if(row==4||row==5)v=std::clamp(v+(dir<0?-1:1),f.low,f.high);
+    if(row==0){
+        int n=bank_count(v), first=bank_start(v), automatic=bank_auto(v);
+        int pos=v<0?0:v-first+1;
+        int next=cycle(pos,n+1,dir<0?-1:1);
+        v=next==0?automatic:first+next-1;
+    }
+    else if(row==4||row==5)v=std::clamp(v+(dir<0?-1:1),f.low,f.high);
     else v=f.low+cycle(v-f.low,f.high-f.low+1,dir<0?-1:1);
 }
 inline constexpr std::string_view magic="PHITRIP_LOOK_V1\n";
@@ -65,7 +71,7 @@ inline int hit(Layout d,float x,float y){
 inline std::string value(const Look& l,int row){
     char buf[32]{};
     switch(row){
-    case 0:return l.scene<0?"Autoplay":scenes[l.scene];
+    case 0:return l.scene==worlds_auto?"New Worlds Auto":l.scene<0?"Classic Auto":scenes[l.scene];
     case 1:return symmetry_names[l.symmetry];
     case 2:return l.trails?"On":"Off";
     case 3:return feedback_names[l.feedback];

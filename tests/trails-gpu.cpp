@@ -3,6 +3,7 @@
 #include "../src/main.cpp"
 #include <vector>
 #include <cstdlib>
+#include <chrono>
 int main(int argc,char** argv){
     try{
         App a;
@@ -10,6 +11,36 @@ int main(int argc,char** argv){
         a.gpu=require(SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,"vulkan"),"Create Vulkan device");
         a.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         a.pipeline=create_pipeline(a);
+        if(argc==2&&std::string_view(argv[1])=="--new-worlds-timing"){
+            using Clock=std::chrono::steady_clock;
+            for(auto extent:{trip::TrailExtent{1920,1080},trip::TrailExtent{3840,2160}}){
+                SDL_GPUTextureCreateInfo info{};
+                info.type=SDL_GPU_TEXTURETYPE_2D;info.format=a.format;
+                info.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+                info.width=extent.w;info.height=extent.h;info.layer_count_or_depth=1;
+                info.num_levels=1;info.sample_count=SDL_GPU_SAMPLECOUNT_1;
+                auto free=[&](SDL_GPUTexture* p){SDL_ReleaseGPUTexture(a.gpu,p);};
+                std::unique_ptr<SDL_GPUTexture,decltype(free)> target(
+                    require(SDL_CreateGPUTexture(a.gpu,&info),"Timing texture"),free);
+                for(int sid:{8,9,10,11}){
+                    std::array<double,24> ms{};
+                    for(int i=-4;i<int(ms.size());i++){
+                        auto start=Clock::now();
+                        trip::Uniforms u{{float(extent.w),float(extent.h)},1.25f+float(i)*.02f,
+                            1.f,float(sid),float(sid),0,.8f,0,1,0,0};
+                        auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Timing acquire");
+                        draw_formation(cmd,target.get(),a.pipeline,u);
+                        require(SDL_SubmitGPUCommandBuffer(cmd)&&SDL_WaitForGPUIdle(a.gpu),"Timing completion");
+                        if(i>=0)ms[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+                    }
+                    std::sort(ms.begin(),ms.end());
+                    std::cout<<extent.w<<"x"<<extent.h<<" "<<trip::deck::scenes[sid]
+                        <<" offscreen submit-to-idle incl. encoding ms: median "<<(ms[11]+ms[12])*.5
+                        <<" p95 "<<ms[22]<<" n="<<ms.size()<<"\n";
+                }
+            }
+            return 0;
+        }
         constexpr Uint32 w=128,h=72;
         require(prepare_trails(a,w,h),"Prepare feedback");
         SDL_GPUTextureCreateInfo tex{};
@@ -78,6 +109,24 @@ int main(int argc,char** argv){
                 <<"; reset="<<resetDiff<<"; pausedExact="<<(retention==paused)<<"\n";
             if(delta<=100||firstDiff||resetDiff||retention!=paused)return 1;
         }
+        std::array<std::vector<Uint8>,trip::new_worlds> worlds{};
+        for(int i=0;i<trip::new_worlds;i++){
+            const auto s=trip::timeline(0,trip::scenes+i);
+            auto plain=frame(s,.25f,false);
+            worlds[i]=plain;
+            auto moved=frame(s,2.1f,false);
+            auto symmetric=frame(s,.25f,false,false,trip::Symmetry::quad);
+            auto reactive=frame(s,.25f,false,false,trip::Symmetry::off,.4f,{.72f,.49f,.31f});
+            a.history.reset();frame(s,.25f,true);auto feedback=frame(s,2.1f,true);
+            require(count_delta(plain,moved,2)>100&&count_delta(plain,symmetric,2)>100&&
+                    count_delta(plain,reactive,2)>100&&count_delta(moved,feedback,2)>100,
+                    "New Worlds movement and controls change pixels");
+            for(int prior=0;prior<i;prior++)require(count_delta(plain,worlds[prior],3)>500,"Distinct worlds");
+        }
+        auto blendWorlds=frame(trip::timeline(33,trip::worlds_auto),.25f,false);
+        require(count_delta(blendWorlds,worlds[0],3)>500&&count_delta(blendWorlds,worlds[1],3)>500,
+                "New Worlds transition");
+        std::cout<<"Vulkan New Worlds: distinct effects, animation, trails, symmetry, audio and blend passed.\n";
         a.history.reset();
         auto now=trip::timeline(33),next=trip::timeline(36);
         auto blend=frame(now,0,true);
