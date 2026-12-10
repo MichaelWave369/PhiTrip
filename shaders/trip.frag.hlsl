@@ -21,6 +21,45 @@ float3 palette(float x, float h) {
     return (.10+.88*wave).xxx;
 }
 float glow(float x, float width){return exp(-abs(x)/max(.001,width));}
+// Folded box fractal with bounded sphere tracing. The orbit colors the surface.
+float2 cathedralField(float3 p,float phase){
+    float3 z=p;
+    float scale=1., trap=2.;
+    [unroll] for(int k=0;k<5;k++){
+        z=2.*clamp(z,-1.,1.)-z;
+        float ss=1.48/clamp(dot(z,z),.37,1.);
+        z=z*ss+p+float3(.18,.11,-.09)*phase;
+        scale=scale*ss+1.;
+        trap=min(trap,length(z.xy));
+    }
+    return float2((length(z)-1.11)/scale,trap);
+}
+float3 mandelverse(float2 p,float t){
+    float3 eye=float3(0,0,-3.65), ray=normalize(float3(p,1.48));
+    float turn=t*.21, tilt=.25+.19*sin(t*.16);
+    eye.xz=rot(eye.xz,turn); ray.xz=rot(ray.xz,turn);
+    eye.yz=rot(eye.yz,tilt); ray.yz=rot(ray.yz,tilt);
+    float b=dot(eye,ray), d=b*b-dot(eye,eye)+6.76;
+    float3 sky=palette(.09+.08*sin(6.*length(p)-t*.24),hue)*.075;
+    if(d<=0.)return sky;
+    d=sqrt(d);
+    float travel=max(0.,-b-d), end=-b+d;
+    float mist=0., phase=sin(t*.39);
+    int limit=int(20.+18.*saturate(quality));
+    [loop] for(int k=0;k<38;k++){
+        if(k>=limit||travel>end)break;
+        float3 surfacePos=eye+travel*ray;
+        float2 field=cathedralField(surfacePos,phase);
+        mist+=.013*glow(field.x,.035);
+        if(field.x<.0035){
+            float diffuse=.30+.56*exp(-.062*float(k))+.13*cos(6.*surfacePos.y);
+            float ribs=.72+.28*cos(20.*field.y+3.*surfacePos.z);
+            return sky+palette(.16*surfacePos.y+.28*field.y+.06*surfacePos.z,hue)*diffuse*ribs;
+        }
+        travel+=max(.004,.82*field.x);
+    }
+    return sky+palette(.68+.12*mist,hue)*min(.48,mist);
+}
 float3 formation(float2 p, float t, int mode) {
     float r=length(p), a=atan2(p.y,p.x), v=0, light=0;
     float2 q=p;
@@ -75,6 +114,37 @@ float3 formation(float2 p, float t, int mode) {
         float depth=1/(.24+r), stripes=sin(depth*7-t*1.8+3*a);
         float ribs=cos(a*12+depth+t*.3);light=.22+.78*glow(stripes,.25)*(.55+.45*ribs);
         v=depth*.17+a/6.2831853+t*.032;light*=smoothstep(.0,.09,r);
+    } else if(mode==9){
+        return mandelverse(p,t);
+    } else if(mode==10){ // Magnetic ribbons: procedural field lines
+        q=rot(p,.28*sin(t*.18));
+        float2 core=float2(q.x,q.y*.83);
+        float radius=max(length(core),.017);
+        float azimuth=atan2(core.y,core.x);
+        float dipole=core.x*core.x/(radius*radius*radius);
+        float phase=dipole*7.8+.5*sin(t*.45);
+        float ribbons=pow(.5+.5*cos(phase),12.);
+        float flow=.57+.43*cos(azimuth*3.1-t*1.7+phase*.5);
+        float aurora=glow(sin(4.8*radius-3.2*cos(azimuth*2.)-t*.55),.14);
+        light=.07+.88*ribbons*flow*smoothstep(.065,.22,radius)+.26*aurora;
+        v=.48+.16*radius+.17*sin(phase*.36)+.055*t;
+    } else if(mode==11){ // Abstract lensing and a tilted accretion disk
+        q=rot(p,.24+.13*sin(t*.23));
+        float d=max(.014,length(q));
+        float shade=smoothstep(.265,.325,d);
+        float2 bent=q*(1.+.23/(dot(q,q)+.08));
+        float ringRadius=length(float2(q.x,q.y*3.));
+        float arc=atan2(q.y*3.,q.x);
+        float disk=glow(ringRadius-(.55+.08*sin(arc*2.)),.105)*
+            (.44+.56*pow(.5+.5*cos(arc*4.-t*2.5+ringRadius*15.),3.));
+        float rim=glow(d-.327,.019);
+        float halo=glow(d-.38,.19);
+        float2 cell=bent*44.;
+        float2 g=frac(cell)-.5;
+        float stars=step(.954,frac(sin(dot(floor(cell),float2(127.1,311.7)))*43758.5))*
+            exp(-84.*dot(g,g));
+        float3 plume=palette(.08+arc*.10+ringRadius*.14+t*.03,hue);
+        return shade*(plume*(disk*.86+halo*.12)+(.65*stars).xxx)+palette(.24+arc*.07,hue)*rim*.61;
     } else { // Confluence
         q=rot(p,t*.1); float field=sin(q.x*10+sin(q.y*7+t*.4))+cos(q.y*10-sin(q.x*7-t*.4));
         float rings=sin(r*23-2*cos(a*6)-t);

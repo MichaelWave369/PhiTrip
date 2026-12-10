@@ -38,6 +38,18 @@ int main(){
         Options m;
         check(parse(4,selected,m)&&m.trails&&m.scene==numeral-'1'&&m.mode==Mode::live);
     }
+    check(toggle_bank(classic_auto)==worlds_auto && toggle_bank(10)==classic_auto);
+    check(bank_pick(worlds_auto,0)==9 && bank_pick(9,2)==11 && bank_pick(10,3)==10);
+    check(next_in_bank(8)==0 && next_in_bank(11)==9 && bank_auto(11)==worlds_auto);
+    check(timeline(0,worlds_auto).a==9 && timeline(33,worlds_auto).b==10);
+    check(timeline(105,worlds_auto).b==9 && timeline(108,worlds_auto).a==9);
+    check(timeline(108).a==3 && timeline(0,11).a==11);
+    char lastWorld[]="12", thirteen[]="13"; char* maxScene[]={name,scene,lastWorld};
+    Options world; check(parse(3,maxScene,world)&&world.scene==11);
+    maxScene[2]=thirteen; check(!parse(3,maxScene,world));
+    trip::deck::Look newLook,newCopy;newLook.scene=worlds_auto;newLook.mix=11;
+    check(trip::deck::decode(trip::deck::encode(newLook),newCopy)&&newCopy==newLook);
+    std::cout<<"New Worlds: bank, wrap, empty slots, CLI and recipe roundtrip passed\n";
     auto small=trail_extent(257,321),big=trail_extent(3840,2160),tall=trail_extent(1080,1920);
     check(small.w==257&&small.h==321&&big.w==1280&&big.h==720);
     check(tall.w<=1280&&tall.h==720&&trail_extent(0,2).h==0);
