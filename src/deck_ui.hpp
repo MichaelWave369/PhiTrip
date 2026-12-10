@@ -35,11 +35,13 @@ struct DeckGpu {
         return true;
     }
     bool draw(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest,trip::deck::Layout box,
-              const trip::deck::Look& look,int selected,int bpm,std::string_view notice){
+              const trip::deck::Look& look,int selected,int bpm,std::string_view notice,
+              bool evolving=false,unsigned pace=1,unsigned slot=0){
         using namespace trip::deck;
         if(box.w<1||box.h<1)return true;
         if(!prepare(a))return false;
-        std::string signature=encode(look)+std::to_string(selected)+":"+std::to_string(bpm)+":"+std::string(notice);
+        std::string signature=encode(look)+std::to_string(selected)+":"+std::to_string(bpm)+":"+std::string(notice)+":"+
+          std::to_string(evolving)+":"+std::to_string(pace)+":"+std::to_string(slot);
         if(signature!=cached){
             std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
                 SDL_CreateSurface(width,height,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
@@ -71,7 +73,13 @@ struct DeckGpu {
                     if(!SDL_RenderDebugText(r,168,y+4,v.c_str()))return false;
                 }else{
                     ink(255,201,127);
-                    if(!SDL_RenderDebugText(r,12,y+4,actions[i-fields.size()]))return false;
+                    unsigned which=unsigned(i-fields.size());
+                    if(!SDL_RenderDebugText(r,12,y+4,actions[which]))return false;
+                    std::string v;
+                    if(which==3)v=evolving?"On":"Off";
+                    if(which==4)v=trip::canvas::paces[pace];
+                    if(which==5)v=std::to_string(slot+1)+"/9";
+                    if(!v.empty()&&!SDL_RenderDebugText(r,192,y+4,v.c_str()))return false;
                 }
             }
             if(!SDL_RenderPresent(r))return false;
@@ -107,10 +115,9 @@ std::filesystem::path preset_path(){
     auto result=std::filesystem::u8path(p)/"visual-preset.phitrip";
     SDL_free(const_cast<char*>(p));return result;
 }
-bool save_preset(const trip::deck::Look& look,const std::filesystem::path& p=preset_path()){
+bool write_recipe(std::string_view data,const std::filesystem::path& p){
     if(p.empty())return false;
     const auto tmp=p.parent_path()/("visual-preset-"+std::to_string(SDL_GetTicksNS())+".tmp");
-    const auto data=trip::deck::encode(look);
     const auto source=tmp.u8string(),target=p.u8string();
     auto from=reinterpret_cast<const char*>(source.c_str());
     const bool ok=SDL_SaveFile(from,data.data(),data.size()) &&
@@ -118,11 +125,39 @@ bool save_preset(const trip::deck::Look& look,const std::filesystem::path& p=pre
     if(!ok)SDL_RemovePath(from);
     return ok;
 }
-bool load_preset(trip::deck::Look& look,const std::filesystem::path& p=preset_path()){
+bool save_preset(const trip::deck::Look& look,const std::filesystem::path& p=preset_path()){
+    return write_recipe(trip::deck::encode(look),p);
+}
+template<class Decode>
+bool read_recipe(const std::filesystem::path& p,Decode decode){
     if(p.empty())return false;
     std::ifstream in(p,std::ios::binary);
     if(!in)return false;
     std::array<char,257> bytes{};
     in.read(bytes.data(),bytes.size());
-    return in.eof()&&!in.bad()&&trip::deck::decode(std::string_view(bytes.data(),size_t(in.gcount())),look);
+    return in.eof()&&!in.bad()&&decode(std::string_view(bytes.data(),size_t(in.gcount())));
+}
+bool load_preset(trip::deck::Look& look,const std::filesystem::path& p=preset_path()){
+    return read_recipe(p,[&](auto s){return trip::deck::decode(s,look);});
+}
+std::filesystem::path canvas_path(unsigned slot,const std::filesystem::path& legacy){
+    auto name=trip::canvas::slot_name(slot);
+    if(name.empty()||legacy.empty())return {};
+    return legacy.parent_path()/name;
+}
+bool save_favorite(const trip::canvas::Favorite& f,unsigned slot,const std::filesystem::path& legacy=preset_path()){
+    return write_recipe(trip::canvas::encode(f),canvas_path(slot,legacy));
+}
+bool load_favorite(trip::canvas::Favorite& f,unsigned slot,const std::filesystem::path& legacy=preset_path()){
+    const auto p=canvas_path(slot,legacy);
+    if(p.empty())return false;
+    std::error_code error;
+    const bool present=std::filesystem::exists(p,error);
+    if(error)return false;
+    if(!present&&slot==0){
+        trip::canvas::Favorite old;
+        if(load_preset(old.look,legacy)){f=old;return true;}
+        return false;
+    }
+    return read_recipe(p,[&](auto s){return trip::canvas::decode(s,f);});
 }

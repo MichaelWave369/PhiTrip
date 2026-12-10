@@ -23,8 +23,9 @@ inline constexpr std::array<const char*,9> scenes{"Nested Pockets","Fractal Orbi
     "Resonant Geometry","Recursive Kaleidoscope","Spectral Interference","Endless Tunnel","Confluence"};
 inline constexpr std::array<const char*,6> palettes{"Original","Ocean","Ember","Ultraviolet","Bio Glow","Noir"};
 inline constexpr std::array<float,3> mixAmounts{.25f,.5f,.75f};
-inline constexpr int width=384, height=422,rowY=62,rowH=18,rowCount=int(fields.size())+3;
-inline constexpr std::array<const char*,3> actions{"Save preset (P)","Load preset (O)","Reset look"};
+inline constexpr int width=384, height=490,rowY=62,rowH=18,rowCount=int(fields.size())+7;
+inline constexpr std::array<const char*,7> actions{"Save favorite (P)","Load favorite (O)","Reset look",
+    "Evolution (E)","Evolution pace (J)","Favorite slot (U)","Undo evolution (Y)"};
 inline void step(Look& look,int row,int dir){
     if(row<0||row>=int(fields.size()))return;
     const auto f=fields[row];

@@ -4,6 +4,7 @@
 #endif
 #include "core.hpp"
 #include "deck.hpp"
+#include "canvas.hpp"
 #include "living.hpp"
 #include <cstring>
 #include <filesystem>
@@ -169,7 +170,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.5 | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.6 | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -180,7 +181,7 @@ int run(const trip::Options& opts) {
         // Windows control-panel embedded preview is not implemented in R0.1.
         return 0;
     }
-    app.window=require(SDL_CreateWindow("PhiTrip | Living Geometry",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
+    app.window=require(SDL_CreateWindow("PhiTrip | Infinite Canvas",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
     const bool saver=opts.mode==trip::Mode::saver;
     if(opts.fullscreen)require(SDL_SetWindowFullscreen(app.window,true),"Fullscreen");
     if(saver)SDL_HideCursor();
@@ -197,7 +198,8 @@ int run(const trip::Options& opts) {
     auto livingCleanup=[&](LivingGpu* p){SDL_WaitForGPUIdle(app.gpu);p->release(app.gpu);};
     std::unique_ptr<LivingGpu,decltype(livingCleanup)> livingOwner(&living,livingCleanup);
     auto livingStyle=trip::living::Style::off;
-    unsigned livingSeed=369;
+    unsigned livingSeed=369,favoriteSlot=0;
+    trip::canvas::Evolution evolution;
     auto deckCleanup=[&](DeckGpu* d){SDL_WaitForGPUIdle(app.gpu);d->release(app.gpu);};
     std::unique_ptr<DeckGpu,decltype(deckCleanup)> deckOwner(&deckGpu,deckCleanup);
     trip::deck::Look look;
@@ -225,7 +227,9 @@ int run(const trip::Options& opts) {
         else SDL_snprintf(resonance,sizeof resonance," | B:%.1fx N:%s",
                 trip::audio::sensitivity[sensitivity],beatRipples?"On":"Off");
         const auto life=trip::living::recipes[int(livingStyle)].name;
-        SDL_SetWindowTitle(app.window,(std::string("PhiTrip | Living: ")+life+" | "+(caption+10)+resonance).c_str());
+        auto evo=std::string("PhiTrip | ")+(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
+        SDL_SetWindowTitle(app.window,(evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
+            " | "+(caption+10)+resonance).c_str());
     };
     title();
     int frames=0;
@@ -239,12 +243,30 @@ int run(const trip::Options& opts) {
             if(row==3)trails=1;
             if(chosen!=before.scene)sceneTime=0;
             if(row!=5&&row!=6&&row!=14&&row!=15)app.history.reset();
-        }else if(row==n)deckNotice=save_preset(look)?"Preset saved":"Could not save preset";
-        else if(row==n+1){
-            if(load_preset(look)){app.history.reset();sceneTime=0;viewAngle=0;deckNotice="Preset loaded";}
-            else deckNotice="Preset missing or invalid";
+        }else if(row==n){
+            deckNotice=save_favorite({look,livingStyle,livingSeed},favoriteSlot)?
+                "Favorite "+std::to_string(favoriteSlot+1)+" saved":"Could not save favorite";
+        }else if(row==n+1){
+            trip::canvas::Favorite favorite;
+            if(load_favorite(favorite,favoriteSlot)){
+                evolution={};look=favorite.look;livingStyle=favorite.layer;livingSeed=favorite.seed;
+                living.reset();app.history.reset();sceneTime=0;viewAngle=0;deckNotice="Favorite loaded";
+            }else deckNotice="Favorite missing or invalid";
         }else if(row==n+2){
-            look={};app.history.reset();sceneTime=0;viewAngle=0;deckNotice="Original look restored";
+            evolution={};look={};livingStyle=trip::living::Style::off;livingSeed=369;
+            living.reset();app.history.reset();sceneTime=0;viewAngle=0;deckNotice="Original look restored";
+        }else if(row==n+3){
+            if(evolution.active){evolution.stop();deckNotice="Evolution stopped";}
+            else {evolution.start(Uint32(SDL_GetTicksNS()),evolution.pace);deckNotice="Evolution started";}
+        }else if(row==n+4){
+            evolution.set_pace(unsigned(trip::cycle(int(evolution.pace),int(trip::canvas::paces.size()),dir)));
+            deckNotice="Pace: "+std::string(trip::canvas::paces[evolution.pace]);
+        }else if(row==n+5){
+            favoriteSlot=unsigned(trip::cycle(int(favoriteSlot),int(trip::canvas::slots),dir));
+            deckNotice="Favorite slot "+std::to_string(favoriteSlot+1);
+        }else if(row==n+6){
+            if(evolution.rewind(look)){app.history.reset();deckNotice="Previous look restored";}
+            else deckNotice="No earlier evolved look";
         }
         title();
     };
@@ -279,6 +301,11 @@ int run(const trip::Options& opts) {
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
                 if(k==SDLK_TAB){deckOpen=!deckOpen;continue;}
+                const int extra=int(trip::deck::fields.size());
+                if(k==SDLK_E){action(extra+3,1);continue;}
+                if(k==SDLK_J){action(extra+4,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);continue;}
+                if(k==SDLK_U){action(extra+5,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);continue;}
+                if(k==SDLK_Y){action(extra+6,1);continue;}
                 if(k==SDLK_L){
                     livingStyle=trip::living::next(livingStyle,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);
                     living.reset();app.history.reset();title();continue;
@@ -370,8 +397,10 @@ int run(const trip::Options& opts) {
         if(currentAudio!=trip::audio::Status::active)music={};
         else if(!paused)music=audio.reading();
         if(displayedTempo!=music.rhythm.bpm){displayedTempo=music.rhythm.bpm;title();}
+        evolution.tick(dt,paused,look);
+        auto visual=evolution.appearance(look,animationTime);
         if(!paused){
-            sceneTime+=dt;animationTime+=dt*trip::animation_speed(speedStep);
+            sceneTime+=dt;animationTime+=dt*visual.speed;
             if(rotation) viewAngle=std::remainder(viewAngle+dt*(rotation==1?-.28:.28),6.283185307179586);
         }
         SDL_GPUCommandBuffer* cmd=require(SDL_AcquireGPUCommandBuffer(app.gpu),"Acquire command buffer");
@@ -382,16 +411,16 @@ int run(const trip::Options& opts) {
         bool updated=false;
         if(image){
             auto s=trip::timeline(sceneTime,chosen);
-            trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,float(hue)*.1f,1.f,float(symmetry),0.f};
+            trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,visual.hue,1.f,float(symmetry),0.f};
             u.audio_bass=trip::audio::boost(music.bands.bass,sensitivity);
             u.audio_mid=trip::audio::boost(music.bands.mid,sensitivity);
             u.audio_high=trip::audio::boost(music.bands.high,sensitivity);
             u.audio_pulse=beatRipples?trip::audio::boost(music.rhythm.pulse,sensitivity):0.f;
-            u.zoom=trip::zoom_steps[zoom]+(zoom==3?.16f*float(std::sin(.8*animationTime)):0.f);
+            u.zoom=visual.zoom;
             u.angle=rotation?float(viewAngle):0.f;
-            u.depth=trip::depth_steps[depth];
+            u.depth=visual.depth;
             u.palette_style=float(palette);u.mix_scene=float(mix);
-            u.mix_amount=mix<0?0.f:trip::deck::mixAmounts[mixAmount];
+            u.mix_amount=visual.mix;
             LivingGpu* layer=nullptr;
             if(livingStyle!=trip::living::Style::off){
                 try{
@@ -404,21 +433,22 @@ int run(const trip::Options& opts) {
                 }
             }
             bool use_buffers=false;
-            if(trails||glow){
+            if(trails||visual.glow>0.f){
                 try{use_buffers=prepare_trails(app,w,h);}
                 catch(const std::exception& e){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Feedback: %s",e.what());}
                 if(!use_buffers){
                     app.drop_trails();trails=false;glow=0;title();
+                    evolution.forget_glide();
                     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Feedback unavailable; using direct rendering.");
                 }
             }else if(app.fresh)app.drop_trails();
             if(use_buffers&&trails)
-                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,trip::trail_halves[lengthStep],effect,trip::glow_steps[glow],layer);
-            else if(use_buffers&&glow){
+                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,visual.half,effect,visual.glow,layer);
+            else if(use_buffers&&visual.glow>0.f){
                 u.resolution[0]=float(app.extent.w);u.resolution[1]=float(app.extent.h);
                 draw_formation(cmd,app.fresh,app.pipeline,u);
                 if(layer)layer->overlay(cmd,app.fresh,u);
-                draw_glow(app,cmd,app.fresh,image,w,h,trip::glow_steps[glow]);
+                draw_glow(app,cmd,app.fresh,image,w,h,visual.glow);
             }else{
                 draw_formation(cmd,image,app.pipeline,u);
                 if(layer)layer->overlay(cmd,image,u);
@@ -428,7 +458,7 @@ int run(const trip::Options& opts) {
                 auto box=trip::deck::layout(float(ww),float(hh));
                 const float sx=float(w)/std::max(1,ww),sy=float(h)/std::max(1,hh);
                 try{
-                    if(!deckGpu.draw(app,cmd,image,{box.x*sx,box.y*sy,box.w*sx,box.h*sy},look,deckRow,displayedTempo,deckNotice))
+                    if(!deckGpu.draw(app,cmd,image,{box.x*sx,box.y*sy,box.w*sx,box.h*sy},look,deckRow,displayedTempo,deckNotice,evolution.active,evolution.pace,favoriteSlot))
                         throw std::runtime_error("Control Deck unavailable");
                 }catch(const std::exception& ex){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());deckOpen=false;}
             }
