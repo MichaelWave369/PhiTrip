@@ -65,7 +65,48 @@ vec4 livingColor(vec2 uv){
     vec3 color=mix(low,high,clamp(1.2*v+6.*edge+.12*audioMid,0.,1.));
     return vec4(color,.88*ink);
 }
+// Advect two dye channels through a prescribed velocity field.
+// This is not a pressure-solved fluid simulation. Only dye is persistent.
+vec2 flowSource(float phase,float side){
+    return vec2(side*.255,.5*sin(phase+side))*.68+
+           .062*vec2(cos(2.*phase+side*1.9),sin(2.*phase+side*1.9));
+}
+vec2 vortex(vec2 p,vec2 at,float direction){
+    vec2 a=p-at;
+    return direction*vec2(-a.y,a.x)/(.07+dot(a,a));
+}
+vec4 dyeStep(vec2 uv){
+    float phase=6.283185307*(halfLife/7200.+hash01(uint(dt)));
+    vec2 p=uv-.5, a=flowSource(phase,-1.), b=flowSource(phase,1.);
+    vec2 da=p-a, db=p-b;
+    vec2 jet=vec2(exp(-dot(da,da)*1220.),exp(-dot(db,db)*1220.));
+    if(hasHistory<.5)return vec4(jet,0.,1.);
+    vec2 field=vortex(p,a,.35)+vortex(p,b,-.38)+
+        .24*vec2(sin(12.56637*p.y+4.*phase),cos(12.56637*p.x-3.*phase));
+    float speed=(.0034+.0030*audioMid);
+    vec2 upstream=fract(uv-speed*field);
+    vec2 prev=max(vec2(0.),texture(currentFrame,upstream).rg-.00014)*.992;
+    return vec4(clamp(prev+(.115+.095*audioMid)*jet,0.,1.),0.,1.);
+}
+vec4 dyeColor(vec2 uv){
+    vec2 aspect=vec2(size.x/max(1.,size.y),1.);
+    vec2 p=foldLiving(turn(hasHistory)*(uv-.5)*aspect*2./max(.6,dt),int(bloom));
+    vec2 q=fract(p/(2.*aspect)+.5);
+    vec2 dye=texture(currentFrame,q).rg;
+    vec3 a=vec3(.11,.88,1.), b=vec3(1.,.26,.61);
+    int style=int(halfLife);
+    if(style==1){a=vec3(.13,.72,1.);b=vec3(.34,1.,.82);}
+    if(style==2){a=vec3(1.,.25,.12);b=vec3(1.,.79,.24);}
+    if(style==3){a=vec3(.82,.40,1.);b=vec3(.28,.58,1.);}
+    if(style==4){a=vec3(.43,1.,.30);b=vec3(.08,.89,.84);}
+    if(style==5){a=vec3(.93);b=vec3(.61);}
+    float glow=sqrt(clamp(max(dye.x,dye.y),0.,1.));
+    vec3 color=mix(a,b,dye.y/max(.0001,dye.x+dye.y));
+    return vec4(color*(.48+.52*glow),min(.70,.78*glow));
+}
 void main() {
+    if(effect==-4.){result=dyeStep(gl_FragCoord.xy/size);return;}
+    if(effect==-5.){result=dyeColor(gl_FragCoord.xy/size);return;}
     if(effect==-3.) {
         result=livingColor(gl_FragCoord.xy/size);
         return;

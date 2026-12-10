@@ -260,10 +260,10 @@ int main(int argc,char** argv){
         fieldInfo.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;fieldInfo.size=gw*gh*8;
         std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> field(
             require(SDL_CreateGPUTransferBuffer(a.gpu,&fieldInfo),"Living state readback"),release_buffer);
-        auto read_field=[&](Style style,unsigned seed,int frames,bool paused=false){
+        auto read_field=[&](Style style,unsigned seed,int frames,bool paused=false,float force=0){
             for(int i=0;i<frames;i++){
                 auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Living acquire");
-                living.tick(cmd,style,seed,1./60,paused);
+                living.tick(cmd,style,seed,1./60,paused,force);
                 require(SDL_SubmitGPUCommandBuffer(cmd),"Living submit");
             }
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Living read acquire");
@@ -331,6 +331,69 @@ int main(int argc,char** argv){
         if(withLife!=frame(sample,2.f,true,true,trip::Symmetry::spiral,.4f,{},3,.52f,1.3f,.4f,.5f,0,2,7,.5f,0,true))return 1;
         std::cout<<"Vulkan Living Geometry: scalar step max error "<<error
                  <<"; three growing fields, pause, reseed, repeat, and combined composite passed.\n";
+        // Independent host reference for the first backtrace, including wrapped bilinear sampling.
+        living.reset();
+        auto dyeStart=read_field(Style::dye_flow,seed,1,true);
+        auto dyeNext=read_field(Style::dye_flow,seed,1);
+        auto hs=uint32_t(seed);
+        hs^=hs>>16;hs*=0x7feb352dU;hs^=hs>>15;hs*=0x846ca68bU;hs^=hs>>16;
+        const double phase=6.283185307*(1./7200+(hs&65535)/65535.);
+        struct XY { double x,y; };
+        auto source=[&](double side){
+            return XY{.68*side*.255+.062*std::cos(2*phase+side*1.9),
+                .34*std::sin(phase+side)+.062*std::sin(2*phase+side*1.9)};
+        };
+        const auto sa=source(-1),sb=source(1);
+        auto square=[](double v){return v*v;};
+        auto at=[&](int x,int y,int c){
+            x=(x+int(gw))%int(gw);y=(y+int(gh))%int(gh);
+            return double(half(dyeStart[(unsigned(y)*gw+unsigned(x))*4+c]));
+        };
+        double maxErr=0;
+        for(unsigned y=0;y<gh;y++)for(unsigned x=0;x<gw;x++){
+            double u=(x+.5)/gw,v=(y+.5)/gh;
+            double ax=u-.5-sa.x,ay=v-.5-sa.y,bx=u-.5-sb.x,by=v-.5-sb.y;
+            double da=square(ax)+square(ay),db=square(bx)+square(by);
+            double vx=-.35*ay/(.07+da)+.38*by/(.07+db)+.24*std::sin(12.56637*(v-.5)+4*phase);
+            double vy=.35*ax/(.07+da)-.38*bx/(.07+db)+.24*std::cos(12.56637*(u-.5)-3*phase);
+            double px=(u-.0034*vx)*gw-.5,py=(v-.0034*vy)*gh-.5;
+            int ix=int(std::floor(px)),iy=int(std::floor(py));
+            double dx=px-ix,dy=py-iy;
+            for(int c=0;c<2;c++){
+                double dye=std::lerp(std::lerp(at(ix,iy,c),at(ix+1,iy,c),dx),
+                    std::lerp(at(ix,iy+1,c),at(ix+1,iy+1,c),dx),dy);
+                auto expect=std::clamp(std::max(0.,dye-.00014)*.992+.115*std::exp(-1220*(c==0?da:db)),0.,1.);
+                maxErr=std::max(maxErr,std::abs(expect-half(dyeNext[(y*gw+x)*4+c])));
+            }
+        }
+        require(maxErr<.002,"Dye scalar backtrace mismatch");
+        auto dye30=read_field(Style::dye_flow,seed,30);
+        unsigned changed=0;
+        for(size_t i=0;i<dye30.size();i+=4){
+            require(half(dye30[i])<=1&&half(dye30[i+1])<=1,"Finite bounded dye");
+            if(std::abs(half(dye30[i])-half(dyeStart[i]))>.02f||
+               std::abs(half(dye30[i+1])-half(dyeStart[i+1]))>.02f)changed++;
+        }
+        require(changed>200&&dye30==read_field(Style::dye_flow,seed,3,true,1),"Dye evolves and freezes");
+        living.reset();
+        require(dye30==read_field(Style::dye_flow,seed,31),"Dye deterministic replay");
+        living.reset();
+        auto dyeDriven=read_field(Style::dye_flow,seed,31,false,1);
+        require(dyeDriven!=dye30,"Force changes dye state");
+        auto dyeReseeded=read_field(Style::coral,seed,1,true);
+        require(dyeReseeded==seed0,"Dye and Gray-Scott state cannot contaminate each other");
+        require(read_field(Style::dye_flow,seed,1,true)==dyeStart,"Switching restores deterministic initial dye");
+        living.reset();
+        require(read_field(Style::dye_flow,seed+1,1,true)!=dyeStart,"K reseed variant");
+        read_field(Style::dye_flow,seed+1,31);
+        auto dyePixels=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,-1,true);
+        require(count_delta(orig,dyePixels,2)>200,"Dye composited output");
+        a.history.reset();
+        auto dyeTrails=frame(sample,.7f,true,false,trip::Symmetry::spiral,.4f,{},3,.52f,1.3f,.4f,.5f,0,2,7,.5f,0,true);
+        require(dyeTrails==frame(sample,1.8f,true,true,trip::Symmetry::spiral,.4f,{},3,.52f,1.3f,.4f,.5f,0,2,7,.5f,0,true),
+                "Dye and feedback freeze together");
+        std::cout<<"Vulkan Dye Flow: scalar step max error "<<maxErr<<"; "<<changed
+            <<" changed dye cells; force, pause, replay, reseed, style switch and composite passed.\n";
         trip::deck::Look stateA{},stateB{};
         stateA.hue=1;stateB.hue=4;
         trip::canvas::Evolution ev;
@@ -370,7 +433,7 @@ int main(int argc,char** argv){
             Favorite f{x,trip::living::Style::maze,64321}, loaded;
             require(load_favorite(loaded,0,p)&&loaded.look==x&&loaded.layer==Style::off,"Legacy fallback");
             require(save_favorite(f,0,p)&&load_favorite(loaded,0,p)&&loaded==f,"Slot 1 round trip");
-            auto f9=f;f9.look.scene=2;f9.layer=Style::coral;
+            auto f9=f;f9.look.scene=2;f9.layer=Style::dye_flow;
             require(save_favorite(f9,8,p)&&load_favorite(loaded,8,p)&&loaded==f9,"Slot 9 round trip");
             require(load_favorite(loaded,0,p)&&loaded==f,"Slot 1 unaffected");
             require(!load_favorite(loaded,3,p)&&loaded==f&&!save_favorite(f,9,p),"Missing and invalid slot");

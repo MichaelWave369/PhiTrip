@@ -212,3 +212,20 @@ require this or a later compatible build. No new audio capture permissions.
 - **T** enables trails separately, **N** mutes the beat input, and **B** keeps the
   existing overall sensitivity. It works in both formation banks. Matrix edits are
   session-only, separate from favorites. No audio is recorded or uploaded.
+
+
+## R0.10 Living Universe (Dye Flow)
+
+**L** cycles the living layers; **Shift+L** cycles backwards. From Off,
+Shift+L selects **Dye Flow**. **K** reseeds it and **Space** freezes the field.
+The original Coral, Veins and Maze layers are unchanged.
+
+Dye Flow stores two dye concentrations on the GPU and transports them
+through a prescribed vortex field at 60 fixed steps per second (bounded
+catch-up). It is stateful dye advection, not a pressure-solved fluid solver.
+It works without audio. With playback audio enabled, Classic bass or
+Custom Warp routing can push the flow. Try **T** for an additional trail
+over the dye. Changing formation does not reset the underlying dye field.
+
+Favorites store the layer and seed, not the live dye field or audio state.
+Older favorites remain readable. A favorite using Dye Flow needs R0.10 or later.
