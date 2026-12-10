@@ -10,6 +10,9 @@
 #include "holographic.hpp"
 #include "performance.hpp"
 #include "clip.hpp"
+#include "mp4.hpp"
+#include <chrono>
+#include <future>
 #include "deck.hpp"
 #include "canvas.hpp"
 #include "display_route.hpp"
@@ -178,7 +181,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.16 | Shift+F12 clip | F12 clean screenshot | F4 then 4 Prism Observatory | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-4), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..13 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.17 | Ctrl+Shift+F12 MP4 | Shift+F12 AVI clip | F12 clean screenshot | F4 then 4 Prism Observatory | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-4), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..13 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -203,6 +206,8 @@ int run(const trip::Options& opts) {
     bool running=true,paused=false,deckOpen=false,stillRequested=false;
     std::string stillStatus,clipStatus;
     std::optional<trip::clip::Writer> clip;
+    std::future<trip::mp4::Result> mp4Job;
+    bool exportMp4=false;
     trip::clip::Clock clipClock;
     std::unique_ptr<trip::performance::Still> clipRead;
     auto releaseClipCanvas=[&](SDL_GPUTexture* p){SDL_ReleaseGPUTexture(app.gpu,p);};
@@ -269,6 +274,7 @@ int run(const trip::Options& opts) {
         if(!clip)return;
         std::filesystem::path output;
         const auto count=clip->count();
+        const auto first=clip->first_chunk();
         try{output=clip->finish();}
         catch(const std::exception& ex){SDL_SetError("%s",ex.what());}
         if(output.empty()){
@@ -278,10 +284,42 @@ int run(const trip::Options& opts) {
             const auto path=output.u8string();
             SDL_Log("Clip saved (%u frames at 20 fps): %s",count,reinterpret_cast<const char*>(path.c_str()));
             clipStatus=" | Clip saved ("+std::to_string(count)+" frames)";
+            if(exportMp4){
+                try{
+                    mp4Job=std::async(std::launch::async,trip::mp4::export_clip,output,count,first);
+                    clipStatus=" | AVI saved; exporting MP4";
+                }catch(const std::exception& e){
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"MP4 unavailable: %s",e.what());
+                    clipStatus=" | AVI saved; MP4 unavailable";
+                }
+            }
         }
         dropClip();title();
     };
-    auto startClip=[&]{
+    auto checkMp4=[&](bool wait){
+        if(!mp4Job.valid()||(!wait&&mp4Job.wait_for(std::chrono::seconds(0))!=std::future_status::ready))return;
+        try{
+            const auto result=mp4Job.get();
+            if(result.path.empty()){
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"AVI retained; MP4: %s",result.error.c_str());
+                clipStatus=" | AVI saved; MP4 unavailable";
+            }else{
+                const auto path=result.path.u8string();
+                SDL_Log("MP4 saved: %s",reinterpret_cast<const char*>(path.c_str()));
+                clipStatus=" | AVI + MP4 saved";
+            }
+        }catch(const std::exception& ex){
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"AVI retained; MP4: %s",ex.what());
+            clipStatus=" | AVI saved; MP4 unavailable";
+        }
+        title();
+    };
+    auto startClip=[&](bool wantMp4){
+        if(mp4Job.valid())return; // One background export at a time.
+        if(wantMp4&&!trip::mp4::supported){
+            clipStatus=" | MP4 is Windows-only; use Shift+F12 for AVI";title();return;
+        }
+        exportMp4=wantMp4;
         try{
             const auto root=trip::performance::root_path();
             clip.emplace();
@@ -457,7 +495,7 @@ int run(const trip::Options& opts) {
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
                 if(k==SDLK_F12&&opts.mode==trip::Mode::live){
-                    if(e.key.mod&SDL_KMOD_SHIFT){if(clip)finishClip();else if(running)startClip();}
+                    if(e.key.mod&SDL_KMOD_SHIFT){if(clip)finishClip();else if(running)startClip((e.key.mod&SDL_KMOD_CTRL)!=0);}
                     else stillRequested=true;
                     continue;
                 }
@@ -624,6 +662,7 @@ int run(const trip::Options& opts) {
         auto visual=evolution.appearance(look,animationTime);
         if(dnaOpen||matrixOpen||deckOpen||paused)touch.cancel_drag();
         touch.tick(float(dt),paused);
+        checkMp4(false);
         const auto clipNow=SDL_GetTicksNS();
         if(clip&&(clipClock.expired(clipNow)||!running))finishClip();
         const auto ticks=clocks.slice(dt,paused);
@@ -775,6 +814,7 @@ int run(const trip::Options& opts) {
         if(now-begin<framePeriod)SDL_DelayPrecise(framePeriod-(now-begin));
     }
     if(clip)finishClip();
+    checkMp4(true);
     if(opts.frames>0){
         require(frames>=opts.frames,"Smoke test ended before target frames");
         require(SDL_WaitForGPUIdle(app.gpu),"Wait for smoke test");

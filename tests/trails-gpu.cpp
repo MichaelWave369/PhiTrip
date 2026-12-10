@@ -11,9 +11,11 @@ int main(int argc,char** argv){
         a.gpu=require(SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,"vulkan"),"Create Vulkan device");
         a.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         a.pipeline=create_pipeline(a);
-        if(argc==2&&std::string_view(argv[1])=="--clip-proof"){
+        if(argc==2&&(std::string_view(argv[1])=="--clip-proof"||
+                    std::string_view(argv[1])=="--mp4-proof")){
+            const bool mp4=std::string_view(argv[1])=="--mp4-proof";
             namespace fs=std::filesystem;
-            const fs::path root("clip-proof");
+            const fs::path root(mp4?"mp4-proof":"clip-proof");
             require(!fs::exists(root),"Use a fresh clip-proof directory");
             trip::clip::Clock clock{100};
             require(clock.due(99)==trip::clip::no_slot&&clock.due(100)==0,"Capture begins at slot zero");
@@ -52,6 +54,19 @@ int main(int argc,char** argv){
             }
             const auto path=writer.finish();
             require(writer.count()==16&&!path.empty()&&fs::file_size(path)<12*1024*1024,"Published bounded AVI");
+            if(mp4){
+                require(trip::mp4::supported,"Windows MP4 proof");
+                require(trip::mp4::export_clip(path,0,writer.first_chunk()).path.empty(),"Refuse zero frames");
+                require(trip::mp4::export_clip(path,writer.count(),writer.first_chunk()+1).path.empty(),"Refuse wrong offset");
+                const auto result=trip::mp4::export_clip(path,writer.count(),writer.first_chunk());
+                if(!result.error.empty())throw std::runtime_error(result.error);
+                require(result.path==path.parent_path()/"PhiTrip.mp4"&&fs::is_regular_file(path),"AVI retained beside MP4");
+                const auto size=fs::file_size(result.path);
+                require(trip::mp4::export_clip(path,writer.count(),writer.first_chunk()).path.empty()&&
+                    fs::file_size(result.path)==size,"Refuse overwrite");
+                require(!fs::exists(path.parent_path()/".phitrip-mp4-work"),"Staging cleanup");
+                std::cout<<"Windows Media Foundation MP4: "<<size<<" bytes for 16 frames; AVI retained, bad requests refused and staging cleaned\n";
+            }
             std::cout<<"Clip proof: 16 GPU frames, pre-panel capture, skipped-slot clock, 4:3 aspect fit, empty clip refused\n";
             return 0;
         }
