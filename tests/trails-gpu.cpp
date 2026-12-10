@@ -61,7 +61,8 @@ int main(int argc,char** argv){
         std::unique_ptr<LivingGpu,decltype(free_living)> lifeOwner(&living,free_living);
         const trip::syn::Matrix* routed=nullptr;
         trip::syn::Inputs synthetic{};
-        bool showMatrix=false;
+        bool showMatrix=false,showDna=false;
+        const std::array<std::string,6> dnaRows{"Slot 1","Slot 2","Enter","4/9","Preview child","Enter"};
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
                        int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1,bool life=false){
             trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
@@ -81,7 +82,7 @@ int main(int argc,char** argv){
                 if(life)living.overlay(cmd,out.get(),u);
             }
             if(panel>=0)require(overlay.draw(a,cmd,out.get(),{10,5,57,62},trip::deck::Look{},panel,120,"",
-                false,1,0,showMatrix?routed:nullptr,0,panel,true),"Control Deck overlay");
+                false,1,0,showMatrix?routed:nullptr,0,panel,true,showDna?&dnaRows:nullptr,"Choose two parents"),"Control Deck overlay");
             auto copy=SDL_BeginGPUCopyPass(cmd);
             SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
             SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=buffer.get();dst.pixels_per_row=w;dst.rows_per_layer=h;
@@ -394,6 +395,11 @@ int main(int argc,char** argv){
                 "Dye and feedback freeze together");
         std::cout<<"Vulkan Dye Flow: scalar step max error "<<maxErr<<"; "<<changed
             <<" changed dye cells; force, pause, replay, reseed, style switch and composite passed.\n";
+        showDna=true;
+        auto dnaPanelA=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,0);
+        auto dnaPanelB=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,3);
+        require(count_delta(orig,dnaPanelA,2)>400&&count_delta(dnaPanelA,dnaPanelB,2)>20,"Visual DNA panel selects rows");
+        showDna=false;
         trip::deck::Look stateA{},stateB{};
         stateA.hue=1;stateB.hue=4;
         trip::canvas::Evolution ev;
@@ -437,6 +443,20 @@ int main(int argc,char** argv){
             require(save_favorite(f9,8,p)&&load_favorite(loaded,8,p)&&loaded==f9,"Slot 9 round trip");
             require(load_favorite(loaded,0,p)&&loaded==f,"Slot 1 unaffected");
             require(!load_favorite(loaded,3,p)&&loaded==f&&!save_favorite(f,9,p),"Missing and invalid slot");
+            // Fill one extra slot so no-replace publication must skip it.
+            require(save_favorite(f9,1,p),"DNA collision fixture");
+            trip::dna::Record cross{{f,f9,0,8,12345u},4};
+            auto kidSlot=save_dna(cross,p);
+            require(kidSlot&&*kidSlot==2&&load_favorite(loaded,2,p)&&loaded==trip::dna::child(cross),"DNA no-replace save and reload");
+            require(load_favorite(loaded,0,p)&&loaded==f&&load_favorite(loaded,1,p)&&loaded==f9&&load_favorite(loaded,8,p)&&loaded==f9,
+                "DNA save preserves both parents and occupied slots");
+            trip::dna::Record custody;
+            require(read_recipe(canvas_path(2,p),[&](auto s){return trip::dna::decode(s,custody);})&&custody==cross,
+                "DNA lineage is saved with the child");
+            for(unsigned slot=3;slot<8;slot++)require(save_favorite(f9,slot,p),"Full slots fixture");
+            require(!save_dna(cross,p)&&load_favorite(loaded,2,p)&&loaded==trip::dna::child(cross),"Full slots never overwrite a child");
+            std::cout<<"Visual DNA storage: occupied slots protected, full refusal, lineage and cold reload passed.\n";
+            loaded=f;
             auto corrupted=canvas_path(0,p).u8string();
             require(SDL_SaveFile(reinterpret_cast<const char*>(corrupted.c_str()),"invalid",7)&&
                     !load_favorite(loaded,0,p)&&loaded==f,"Malformed slot refuses legacy fallback");

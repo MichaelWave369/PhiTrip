@@ -4,6 +4,7 @@
 #endif
 #include "core.hpp"
 #include "synesthesia.hpp"
+#include "dna.hpp"
 #include "deck.hpp"
 #include "canvas.hpp"
 #include "display_route.hpp"
@@ -172,7 +173,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.10 | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.11 | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -213,6 +214,13 @@ int run(const trip::Options& opts) {
     trip::syn::Envelope envelope;
     bool matrixOpen=false;
     int matrixRow=0,matrixCol=0;
+    bool dnaOpen=false;
+    int dnaRow=0;
+    unsigned parentA=0,parentB=1,childIndex=0;
+    std::optional<trip::dna::Family> family;
+    std::optional<trip::canvas::Favorite> beforePreview;
+    trip::canvas::Evolution beforeEvolution;
+    std::string dnaNotice;
     int trailFrames=0,deckRow=0;
     std::string deckNotice;
     float quality=saver?.45f:.8f,moveX=0,moveY=0;
@@ -241,6 +249,47 @@ int run(const trip::Options& opts) {
     title();
     int frames=0;
     double sceneTime=0,animationTime=0,viewAngle=0;
+    auto installDNA=[&](const trip::canvas::Favorite& f){
+        look=f.look;livingStyle=f.layer;livingSeed=f.seed;
+        living.reset();app.history.reset();sceneTime=0;viewAngle=0;title();
+    };
+    auto restoreDNA=[&]{
+        if(beforePreview){
+            evolution=beforeEvolution;
+            installDNA(*beforePreview);
+            beforePreview.reset();
+        }
+    };
+    auto dnaAction=[&](int dir,bool activate){
+        if(dnaRow==0||dnaRow==1){
+            restoreDNA();family.reset();childIndex=0;
+            auto& slot=dnaRow==0?parentA:parentB;
+            slot=unsigned(trip::cycle(int(slot),int(trip::canvas::slots),dir));
+            dnaNotice="Choose two distinct slots";
+        }else if(dnaRow==2&&activate){
+            restoreDNA();family.reset();childIndex=0;
+            trip::canvas::Favorite a,b;
+            if(parentA==parentB){dnaNotice="Choose two distinct slots";return;}
+            if(!load_favorite(a,parentA)||!load_favorite(b,parentB)){dnaNotice="Parent favorite missing or invalid";return;}
+            family=trip::dna::Family{a,b,parentA,parentB,Uint32(SDL_GetTicksNS())};
+            dnaNotice="Nine offspring ready";
+        }else if(dnaRow==3&&family){
+            childIndex=unsigned(trip::cycle(int(childIndex),trip::dna::children,dir));
+            if(beforePreview)installDNA(trip::dna::child({*family,childIndex}));
+        }else if(dnaRow==4&&activate&&family){
+            if(beforePreview){restoreDNA();dnaNotice="Original look restored";}
+            else{
+                beforePreview=trip::canvas::Favorite{look,livingStyle,livingSeed};
+                beforeEvolution=evolution;evolution={};
+                installDNA(trip::dna::child({*family,childIndex}));
+                dnaNotice="Audition only; F7 restores your look";
+            }
+        }else if(dnaRow==5&&activate&&family){
+            if(auto saved=save_dna({*family,childIndex})){
+                favoriteSlot=*saved;dnaNotice="Saved offspring to slot "+std::to_string(*saved+1);
+            }else dnaNotice="No free slot or storage unavailable";
+        }
+    };
     auto action=[&](int row,int dir){
         using namespace trip::deck;
         deckNotice.clear();
@@ -294,6 +343,16 @@ int run(const trip::Options& opts) {
                 }
                 if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.type==SDL_EVENT_KEY_DOWN||e.type==SDL_EVENT_MOUSE_WHEEL)running=false;
             }
+            if(dnaOpen&&e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT){
+                int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
+                auto box=trip::deck::layout(float(ww),float(hh));
+                if(box.w>0&&box.h>0&&e.button.x>=box.x&&e.button.x<box.x+box.w){
+                    float local=(e.button.y-box.y)*trip::deck::height/box.h;
+                    if(local>=89&&local<89+35*int(trip::dna::labels.size())){
+                        dnaRow=int((local-89)/35);dnaAction(e.button.x<box.x+box.w*.5f?-1:1,true);
+                    }
+                }
+            }
             if(matrixOpen&&e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));
@@ -316,9 +375,21 @@ int run(const trip::Options& opts) {
                 auto k=e.key.key;
                 if(e.key.repeat&&k!=SDLK_PLUS&&k!=SDLK_EQUALS&&k!=SDLK_MINUS&&
                    k!=SDLK_LEFTBRACKET&&k!=SDLK_RIGHTBRACKET&&
-                   !((deckOpen||matrixOpen)&&(k==SDLK_LEFT||k==SDLK_RIGHT||k==SDLK_UP||k==SDLK_DOWN)))continue;
+                   !((deckOpen||matrixOpen||dnaOpen)&&(k==SDLK_LEFT||k==SDLK_RIGHT||k==SDLK_UP||k==SDLK_DOWN)))continue;
+                if(dnaOpen&&(k==SDLK_F7||k==SDLK_ESCAPE)){
+                    restoreDNA();dnaOpen=false;continue;
+                }
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
+                if(k==SDLK_F7){dnaOpen=true;deckOpen=false;matrixOpen=false;continue;}
+                if(dnaOpen){
+                    if(k==SDLK_UP||k==SDLK_DOWN){
+                        dnaRow=trip::cycle(dnaRow,int(trip::dna::labels.size()),k==SDLK_UP?-1:1);
+                    }else if(k==SDLK_LEFT||k==SDLK_RIGHT||k==SDLK_RETURN){
+                        dnaAction(k==SDLK_LEFT?-1:1,k==SDLK_RETURN);
+                    }
+                    continue;
+                }
                 if(k==SDLK_TAB){deckOpen=!deckOpen;matrixOpen=false;continue;}
                 if(k==SDLK_F5){matrixOpen=!matrixOpen;deckOpen=false;continue;}
                 if(k==SDLK_F6){
@@ -447,7 +518,7 @@ int run(const trip::Options& opts) {
         envelope.tick(trip::syn::read(music,sensitivity,beatRipples!=0),float(dt),
             matrix.custom&&currentAudio==trip::audio::Status::active,paused);
         if(displayedTempo!=music.rhythm.bpm){displayedTempo=music.rhythm.bpm;title();}
-        if(!saver&&midi.consume(look)){
+        if(!saver&&!dnaOpen&&midi.consume(look)){
             evolution.stop();evolution.forget_glide();title();
         }
         evolution.tick(dt,paused,look);
@@ -510,15 +581,20 @@ int run(const trip::Options& opts) {
                 draw_formation(cmd,image,app.pipeline,u);
                 if(layer)layer->overlay(cmd,image,u);
             }
-            if(deckOpen||matrixOpen){
+            if(deckOpen||matrixOpen||dnaOpen){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));
                 const float sx=float(w)/std::max(1,ww),sy=float(h)/std::max(1,hh);
                 try{
-                    if(!deckGpu.draw(app,cmd,image,{box.x*sx,box.y*sy,box.w*sx,box.h*sy},look,deckRow,displayedTempo,deckNotice,evolution.active,evolution.pace,favoriteSlot,
-                        matrixOpen?&matrix:nullptr,matrixRow,matrixCol,currentAudio==trip::audio::Status::active))
+                    const std::array<std::string,6> dnaRows{
+                        "Slot "+std::to_string(parentA+1),"Slot "+std::to_string(parentB+1),"Enter",
+                        family?std::to_string(childIndex+1)+"/9":"Not bred",
+                        beforePreview?"Restore look":"Preview child","Enter"};
+                    if(!deckGpu.draw(app,cmd,image,{box.x*sx,box.y*sy,box.w*sx,box.h*sy},look,dnaOpen?dnaRow:deckRow,displayedTempo,deckNotice,evolution.active,evolution.pace,favoriteSlot,
+                        matrixOpen?&matrix:nullptr,matrixRow,matrixCol,currentAudio==trip::audio::Status::active,
+                        dnaOpen?&dnaRows:nullptr,dnaNotice))
                         throw std::runtime_error("Control Deck unavailable");
-                }catch(const std::exception& ex){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());deckOpen=false;matrixOpen=false;}
+                }catch(const std::exception& ex){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());restoreDNA();deckOpen=false;matrixOpen=false;dnaOpen=false;}
             }
         }
         require(SDL_SubmitGPUCommandBuffer(cmd),"Submit GPU commands");
