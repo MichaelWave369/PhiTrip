@@ -50,6 +50,11 @@ int main(){
     check(step_trail(0,-1)==0&&step_trail(5,1)==5&&step_trail(2,1)==3);
     auto sym=Symmetry::off;
     for(int i=1;i<=int(symmetry_names.size());i++){sym=next_symmetry(sym);check(int(sym)==i%int(symmetry_names.size()));}
+    check(cycle(9,10)==0&&cycle(0,10,-1)==9);
+    check(cycle(3,4)==0&&cycle(2,3)==0);
+    check(glow_steps.front()==0&&zoom_steps.front()==1&&depth_steps.front()==0);
+    Uniforms neutral{};
+    check(neutral.zoom==1&&neutral.angle==0&&neutral.depth==0);
     auto tone=[](float hz,bool invert=false){
         trip::audio::Analyzer f(48000);trip::audio::Bands meter{};
         for(unsigned n=0;n<f.n;n++){

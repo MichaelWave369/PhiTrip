@@ -1,4 +1,4 @@
-# ΦTrip — First Light (R0.1)
+# ΦTrip — Liquid Dimensions (R0.2)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video files, AI inference, telemetry, or network calls at runtime.
@@ -29,8 +29,20 @@ The effect uses three GPU textures capped at 1280 × 720 apiece. If the required
 
 Visual controls start with original symmetry, trails off, and 0.8× speed. The default trail half-life is the original 0.40 seconds; the title bar shows the setting. Symmetry changes clear the old trail so mirrored scenes do not briefly inherit the previous geometry. Speed changes animation only, not autoplay timing.
 
+## R0.2: Liquid Dimensions
+
+In the regular app, press **V** (or **Shift+V** to go back) to cycle ten trail styles: original Liquid,
+Inward, Outward, Vortex, Melt, Echo, Prism, Reverse, Diffuse and Recursive. V turns trails on if needed;
+**T** toggles them without losing the selected style. Recursive is a bounded nested feedback effect.
+**G** cycles three glow strengths plus Off. **Z** cycles fixed zoom levels and a slow breathing zoom.
+**R** cycles clockwise, counterclockwise and Off; **D** adds two strengths of layered parallax (not stereo 3D).
+All controls work across all nine formations and autoplay. The title bar shows settings in windowed mode.
+The original look is the startup default. Depth adds a second formation evaluation and glow adds a post-pass;
+use **Q** to reduce formation complexity if needed. No new controls activate in screensaver mode.
+
 ## Audio-reactive mode (Windows)
-Press **A** in the regular app to toggle audio reactivity. PhiTrip listens to the Windows default playback output: music from browsers and players and anything else audible on that device. The title bar shows **Audio: System** when active. It does not open a microphone, save sounds, or send data. Playback on a different output is not captured. If you change Windows outputs or see **Unavailable**, press **A** to reconnect. Silence fades back to the original motion. No capture starts by default or in screensaver mode. Other platforms keep the original visuals.
+
+Press **A** in the regular app to toggle audio reactivity. PhiTrip listens to the Windows default playback output: music from browsers and players and anything else audible on that device. The title bar shows **Audio: System** when active. It does not open a microphone, save sounds, or send data. Playback on a different output is not captured. If you change Windows outputs or see **Unavailable**, press **A** to reconnect. Silence fades back to the original motion. No capture starts by default or in screensaver mode. Audio reactivity is Windows-only; the visual controls work without audio.
 
 ## Build
 

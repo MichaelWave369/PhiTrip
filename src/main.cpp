@@ -113,15 +113,26 @@ void draw_formation(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest,SDL_GPUGraphi
     SDL_DrawGPUPrimitives(pass,3,1,0,0);
     SDL_EndGPURenderPass(pass);
 }
+void draw_glow(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* source,SDL_GPUTexture* dest,
+               Uint32 w,Uint32 h,float glow){
+    alignas(16) float params[8]{float(w),float(h),0,0,.4f,0,0,glow};
+    auto pass=target_pass(cmd,dest);
+    SDL_BindGPUGraphicsPipeline(pass,a.feedback);
+    SDL_GPUTextureSamplerBinding bindings[]{{source,a.sampler},{source,a.sampler}};
+    SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
+    SDL_PushGPUFragmentUniformData(cmd,0,params,sizeof params);
+    SDL_DrawGPUPrimitives(pass,3,1,0,0);
+    SDL_EndGPURenderPass(pass);
+}
 bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w,Uint32 h,
-                 trip::Uniforms u,float dt,bool paused,float halfLife=trip::trail_halves[trip::default_trail_length]){
+                 trip::Uniforms u,float dt,bool paused,float halfLife=trip::trail_halves[trip::default_trail_length],int effect=0,float glow=0){
     SDL_GPUTexture* result=a.trail[a.history.index];
     bool update=!paused||!a.history.valid;
     if(update){
         u.resolution[0]=float(a.extent.w);u.resolution[1]=float(a.extent.h);
         draw_formation(cmd,a.fresh,a.pipeline,u);
         result=a.trail[a.history.next()];
-        alignas(16) float params[8]{float(a.extent.w),float(a.extent.h),std::clamp(dt,.001f,.1f),a.history.valid?1.f:0.f,halfLife,u.audio_mid};
+        alignas(16) float params[8]{float(a.extent.w),float(a.extent.h),std::clamp(dt,.001f,.1f),a.history.valid?1.f:0.f,halfLife,u.audio_mid,float(effect),0.f};
         auto pass=target_pass(cmd,result);
         SDL_BindGPUGraphicsPipeline(pass,a.feedback);
         SDL_GPUTextureSamplerBinding bindings[]{{a.fresh,a.sampler},{a.history.valid?a.trail[a.history.index]:a.fresh,a.sampler}};
@@ -130,6 +141,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
         SDL_DrawGPUPrimitives(pass,3,1,0,0);
         SDL_EndGPURenderPass(pass);
     }
+    if(glow>0.f){draw_glow(a,cmd,result,image,w,h,glow);return update;}
     SDL_GPUBlitInfo blit{};
     blit.source.texture=result;blit.source.w=a.extent.w;blit.source.h=a.extent.h;
     blit.destination.texture=image;blit.destination.w=w;blit.destination.h=h;
@@ -137,7 +149,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     SDL_BlitGPUTexture(cmd,&blit);
     return update;
 }
-constexpr const char* help="PhiTrip 0.1 | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.2 | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -148,7 +160,7 @@ int run(const trip::Options& opts) {
         // Windows control-panel embedded preview is not implemented in R0.1.
         return 0;
     }
-    app.window=require(SDL_CreateWindow("PhiTrip | First Light",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
+    app.window=require(SDL_CreateWindow("PhiTrip | Liquid Dimensions",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
     const bool saver=opts.mode==trip::Mode::saver;
     if(opts.fullscreen)require(SDL_SetWindowFullscreen(app.window,true),"Fullscreen");
     if(saver)SDL_HideCursor();
@@ -161,6 +173,7 @@ int run(const trip::Options& opts) {
     app.pipeline=create_pipeline(app);
     bool running=true,paused=false,trails=opts.trails;
     int trailFrames=0;
+    int effect=0,glow=0,zoom=0,rotation=0,depth=0;
     float quality=saver?.45f:.8f,hue=0,moveX=0,moveY=0;
     int speedStep=trip::speed_default,lengthStep=trip::default_trail_length;
     auto symmetry=trip::Symmetry::off;
@@ -169,14 +182,16 @@ int run(const trip::Options& opts) {
     auto audioState=audio.status();
     auto title=[&]{
         if(saver)return;
-        char caption[160]{};
-        SDL_snprintf(caption,sizeof caption,"PhiTrip | Speed %.1fx | Trails %s (%.2fs) | Symmetry: %s | Audio: %s",
-            trip::animation_speed(speedStep),trails?"on":"off",trip::trail_halves[lengthStep],trip::symmetry_names[int(symmetry)],trip::audio::label(audioState));
+        char caption[256]{};
+        SDL_snprintf(caption,sizeof caption,"PhiTrip | %.1fx | Trails: %s %.2fs | %s | Audio: %s | G:%d Z:%.2fx%s R:%s D:%d",
+            trip::animation_speed(speedStep),trails?trip::feedback_names[effect]:"Off",trip::trail_halves[lengthStep],
+            trip::symmetry_names[int(symmetry)],trip::audio::label(audioState),glow,trip::zoom_steps[zoom],
+            zoom==3?" pulse":"",rotation==1?"CW":rotation==2?"CCW":"Off",depth);
         SDL_SetWindowTitle(app.window,caption);
     };
     title();
     int chosen=opts.scene,frames=0;
-    double sceneTime=0,animationTime=0;
+    double sceneTime=0,animationTime=0,viewAngle=0;
     const Uint64 start=SDL_GetTicksNS();
     Uint64 last=start,lastReport=start;
     int reportFrames=0;
@@ -230,6 +245,16 @@ int run(const trip::Options& opts) {
                     app.history.reset();
                     title();
                 }
+                if(k==SDLK_V){
+                    if(!trails)trails=true;
+                    const int direction=(e.key.mod&SDL_KMOD_SHIFT)?-1:1;
+                    effect=trip::cycle(effect,int(trip::feedback_names.size()),direction);
+                    app.history.reset();title();
+                }
+                if(k==SDLK_G){glow=trip::cycle(glow,int(trip::glow_steps.size()));title();}
+                if(k==SDLK_Z){zoom=trip::cycle(zoom,int(trip::zoom_steps.size()));app.history.reset();title();}
+                if(k==SDLK_R){rotation=trip::cycle(rotation,3);title();}
+                if(k==SDLK_D){depth=trip::cycle(depth,int(trip::depth_steps.size()));app.history.reset();title();}
                 if(k==SDLK_SPACE)paused=!paused;
                 if(k==SDLK_EQUALS||k==SDLK_PLUS||k==SDLK_MINUS){
                     speedStep=trip::step_speed(speedStep,k==SDLK_MINUS?-1:1);
@@ -245,7 +270,10 @@ int run(const trip::Options& opts) {
         if(currentAudio!=audioState){audioState=currentAudio;title();}
         if(currentAudio!=trip::audio::Status::active)music={};
         else if(!paused)music=audio.levels();
-        if(!paused){sceneTime+=dt;animationTime+=dt*trip::animation_speed(speedStep);}
+        if(!paused){
+            sceneTime+=dt;animationTime+=dt*trip::animation_speed(speedStep);
+            if(rotation) viewAngle=std::remainder(viewAngle+dt*(rotation==1?-.28:.28),6.283185307179586);
+        }
         SDL_GPUCommandBuffer* cmd=require(SDL_AcquireGPUCommandBuffer(app.gpu),"Acquire command buffer");
         SDL_GPUTexture* image=nullptr;Uint32 w=0,h=0;
         if(!SDL_WaitAndAcquireGPUSwapchainTexture(cmd,app.window,&image,&w,&h)){
@@ -256,17 +284,25 @@ int run(const trip::Options& opts) {
             auto s=trip::timeline(sceneTime,chosen);
             trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,hue,1.f,float(symmetry),0.f};
             u.audio_bass=music.bass;u.audio_mid=music.mid;u.audio_high=music.high;
-            bool use_trails=false;
-            if(trails){
-                try{use_trails=prepare_trails(app,w,h);}
-                catch(const std::exception& e){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Trails: %s",e.what());}
-                if(!use_trails){
-                    app.drop_trails();trails=false;title();
-                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Liquid Trails unavailable; using original rendering.");
+            u.zoom=trip::zoom_steps[zoom]+(zoom==3?.16f*float(std::sin(.8*animationTime)):0.f);
+            u.angle=rotation?float(viewAngle):0.f;
+            u.depth=trip::depth_steps[depth];
+            bool use_buffers=false;
+            if(trails||glow){
+                try{use_buffers=prepare_trails(app,w,h);}
+                catch(const std::exception& e){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Feedback: %s",e.what());}
+                if(!use_buffers){
+                    app.drop_trails();trails=false;glow=0;title();
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Feedback unavailable; using direct rendering.");
                 }
             }else if(app.fresh)app.drop_trails();
-            if(use_trails)updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,trip::trail_halves[lengthStep]);
-            else draw_formation(cmd,image,app.pipeline,u);
+            if(use_buffers&&trails)
+                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,trip::trail_halves[lengthStep],effect,trip::glow_steps[glow]);
+            else if(use_buffers&&glow){
+                u.resolution[0]=float(app.extent.w);u.resolution[1]=float(app.extent.h);
+                draw_formation(cmd,app.fresh,app.pipeline,u);
+                draw_glow(app,cmd,app.fresh,image,w,h,trip::glow_steps[glow]);
+            }else draw_formation(cmd,image,app.pipeline,u);
         }
         require(SDL_SubmitGPUCommandBuffer(cmd),"Submit GPU commands");
         if(updated){app.history.submitted();trailFrames++;}
