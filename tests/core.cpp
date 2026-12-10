@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "deck.hpp"
 #include "audio_dsp.hpp"
 #include <iostream>
 #include <cstdlib>
@@ -55,6 +56,26 @@ int main(){
     check(glow_steps.front()==0&&zoom_steps.front()==1&&depth_steps.front()==0);
     Uniforms neutral{};
     check(neutral.zoom==1&&neutral.angle==0&&neutral.depth==0);
+    {
+        trip::deck::Look original,look;
+        auto payload=trip::deck::encode(original);
+        check(trip::deck::decode(payload,look)&&look==original);
+        trip::deck::step(look,0,-1);trip::deck::step(look,10,1);trip::deck::step(look,12,1);
+        check(look.scene==8&&look.palette==1&&look.mix==0);
+        auto saved=look;
+        check(!trip::deck::decode(payload+"junk",look)&&look==saved);
+        check(!trip::deck::decode(payload.substr(0,payload.size()-2),look)&&look==saved);
+        auto malformed=payload;
+        malformed.replace(trip::deck::magic.size(),2,"99");
+        check(!trip::deck::decode(malformed,look)&&look==saved);
+        check(!trip::deck::decode(std::string(257,'0'),look));
+        trip::deck::step(look,5,-1);check(look.speed==7);
+        auto small=trip::deck::layout(310,270);
+        float scale=small.h/trip::deck::height;
+        check(trip::deck::hit(small,small.x+1,small.y+(trip::deck::rowY+2)*scale)==0);
+        check(trip::deck::hit(small,small.x+1,small.y+1)==-1);
+        check(trip::deck::hit(small,small.x+small.w+1,small.y+5)==-1);
+    }
     auto tone=[](float hz,bool invert=false){
         trip::audio::Analyzer f(48000);trip::audio::Bands meter{};
         for(unsigned n=0;n<f.n;n++){

@@ -1,4 +1,4 @@
-# ΦTrip — First Resonance (R0.3)
+# ΦTrip — Chromatic Genesis (R0.4)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video files, AI inference, telemetry, or network calls at runtime.
@@ -52,6 +52,21 @@ approximate BPM only after sufficiently regular onsets; silence, inconsistent in
 capture discontinuity clear the estimate. The detector measures bass-weighted energy rises, not
 isolated kick drums or vocals. Half/double-time interpretations and missed beats are possible;
 BPM does not change the autoplay clock. No audio processing begins before A.
+
+## R0.4: Chromatic Genesis
+
+Press **Tab** for the on-canvas Control Deck. Up/down selects a row, left/right changes it,
+and Enter activates the highlighted option. Mouse: click the left or right half of a row
+to decrease or increase its setting. All keyboard shortcuts still work when the deck is closed.
+**C** cycles six palettes, **M** toggles a second formation (choose the formation and its
+blend in the deck), and **X** rolls a new look. Mixing is compositing, not a new simulation.
+
+**P** saves one local preset (replacing the previous preset) and **O** loads it explicitly.
+The deck also offers Reset. The app does not load presets at startup. Presets contain only visual
+settings and response strength/beat-ripple preferences. Loading can never start playback capture,
+change fullscreen, or activate the deck in screensaver mode. A separate **A** press is still
+required for capture. The alpha-blended deck is drawn after the feedback pass, so it never becomes
+part of the trails.
 
 ## Build
 

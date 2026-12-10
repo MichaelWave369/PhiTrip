@@ -3,7 +3,7 @@
 #include "../src/main.cpp"
 #include <vector>
 #include <cstdlib>
-int main(){
+int main(int argc,char** argv){
     try{
         App a;
         require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -22,11 +22,15 @@ int main(){
         cfg.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;cfg.size=w*h*4;
         auto release_buffer=[&](SDL_GPUTransferBuffer* x){SDL_ReleaseGPUTransferBuffer(a.gpu,x);};
         std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> buffer(require(SDL_CreateGPUTransferBuffer(a.gpu,&cfg),"Readback"),release_buffer);
+        DeckGpu overlay;
+        auto free_deck=[&](DeckGpu* d){SDL_WaitForGPUIdle(a.gpu);d->release(a.gpu);};
+        std::unique_ptr<DeckGpu,decltype(free_deck)> deckOwner(&overlay,free_deck);
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
-                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0){
+                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1){
             trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
             u.audio_bass=bands.bass;u.audio_mid=bands.mid;u.audio_high=bands.high;
             u.zoom=zoom;u.angle=angle;u.depth=depth;u.audio_pulse=pulse;
+            u.palette_style=float(palette);u.mix_scene=float(mix);u.mix_amount=amount;
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
             if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow);
@@ -34,6 +38,7 @@ int main(){
                 draw_formation(cmd,a.fresh,a.pipeline,u);
                 draw_glow(a,cmd,a.fresh,out.get(),w,h,glow);
             }else draw_formation(cmd,out.get(),a.pipeline,u);
+            if(panel>=0)require(overlay.draw(a,cmd,out.get(),{10,5,57,62},trip::deck::Look{},panel,120,""),"Control Deck overlay");
             auto copy=SDL_BeginGPUCopyPass(cmd);
             SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
             SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=buffer.get();dst.pixels_per_row=w;dst.rows_per_layer=h;
@@ -142,6 +147,38 @@ int main(){
         }
         std::cout<<"Vulkan resonance: ripples affect all nine scenes, and zero onset restores the baseline.\n";
         std::cout<<"Vulkan feedback: all ten styles produce distinct readbacks on the shared trail path.\n";
+        auto orig=frame(sample,.7f,false);
+        std::array<std::vector<Uint8>,6> palettes;
+        palettes[0]=orig;
+        for(int i=1;i<6;i++){
+            palettes[i]=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,i);
+            for(int j=0;j<i;j++)if(count_delta(palettes[i],palettes[j],2)<=150)return 1;
+        }
+        auto other=frame(trip::timeline(0,7),.7f,false);
+        auto mix=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,7,.50f);
+        if(count_delta(orig,mix,2)<=150||count_delta(other,mix,2)<=150)return 1;
+        auto panel1=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,0);
+        auto panel2=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,3);
+        unsigned inside=0,outside=0;
+        for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++)
+          for(unsigned c=0;c<3;c++)if(orig[4*(y*w+x)+c]!=panel1[4*(y*w+x)+c]){
+            if(x>=10&&x<67&&y>=5&&y<67)inside++;else outside++;
+        }
+        if(inside<=1000||outside||count_delta(panel1,panel2,2)<=20)return 1;
+        std::cout<<"Vulkan deck: six distinct palettes, two-formation mix and scoped alpha-blended Control Deck with selection changes passed.\n";
+        if(argc==2){
+            const auto root=std::filesystem::u8path(argv[1]);
+            const auto p=root/"visual-preset.phitrip";
+            require(std::filesystem::is_directory(root)&&!std::filesystem::exists(p),"Fresh isolated preset file required");
+            trip::deck::Look x,y;
+            x.scene=7;x.palette=3;x.mix=0;x.zoom=3;
+            require(save_preset(x,p)&&load_preset(y,p)&&y==x,"Preset round trip");
+            x.palette=5;
+            require(save_preset(x,p)&&load_preset(y,p)&&y==x,"Preset replace round trip");
+            auto u=p.u8string();const char* f=reinterpret_cast<const char*>(u.c_str());
+            require(SDL_SaveFile(f,"bad",3)&&!load_preset(y,p)&&y==x,"Malformed preset leaves look unchanged");
+            std::cout<<"Preset isolated storage: initial save/load, replacement and malformed refusal passed.\n";
+        }
         return 0;
     }catch(const std::exception& ex){std::cerr<<ex.what()<<"\n";return 1;}
 }

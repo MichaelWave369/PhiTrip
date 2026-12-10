@@ -1,0 +1,128 @@
+// Included inside main.cpp's private namespace after the pipeline helpers.
+struct DeckGpu {
+    SDL_GPUTexture* texture=nullptr;
+    SDL_GPUTransferBuffer* transfer=nullptr;
+    SDL_GPUSampler* sampler=nullptr;
+    SDL_GPUGraphicsPipeline* pipeline=nullptr;
+    std::string cached;
+    void release(SDL_GPUDevice* gpu){
+        if(texture)SDL_ReleaseGPUTexture(gpu,texture);
+        if(transfer)SDL_ReleaseGPUTransferBuffer(gpu,transfer);
+        if(sampler)SDL_ReleaseGPUSampler(gpu,sampler);
+        if(pipeline)SDL_ReleaseGPUGraphicsPipeline(gpu,pipeline);
+        texture=nullptr;transfer=nullptr;sampler=nullptr;pipeline=nullptr;cached.clear();
+    }
+    bool prepare(App& a){
+        if(texture&&transfer&&sampler&&pipeline)return true;
+        release(a.gpu);
+        SDL_GPUTextureCreateInfo tex{};
+        tex.type=SDL_GPU_TEXTURETYPE_2D;
+        tex.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        tex.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        tex.width=trip::deck::width;tex.height=trip::deck::height;
+        tex.layer_count_or_depth=1;tex.num_levels=1;tex.sample_count=SDL_GPU_SAMPLECOUNT_1;
+        texture=SDL_CreateGPUTexture(a.gpu,&tex);
+        SDL_GPUTransferBufferCreateInfo x{};
+        x.usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;x.size=tex.width*tex.height*4;
+        transfer=SDL_CreateGPUTransferBuffer(a.gpu,&x);
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter=si.mag_filter=SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u=si.address_mode_v=si.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler=SDL_CreateGPUSampler(a.gpu,&si);
+        if(!texture||!transfer||!sampler){release(a.gpu);return false;}
+        pipeline=create_pipeline(a,true,true);
+        return true;
+    }
+    bool draw(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest,trip::deck::Layout box,
+              const trip::deck::Look& look,int selected,int bpm,std::string_view notice){
+        using namespace trip::deck;
+        if(box.w<1||box.h<1)return true;
+        if(!prepare(a))return false;
+        std::string signature=encode(look)+std::to_string(selected)+":"+std::to_string(bpm)+":"+std::string(notice);
+        if(signature!=cached){
+            std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
+                SDL_CreateSurface(width,height,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
+            if(!surface)return false;
+            std::unique_ptr<SDL_Renderer,decltype(&SDL_DestroyRenderer)> renderer(
+                SDL_CreateSoftwareRenderer(surface.get()),SDL_DestroyRenderer);
+            if(!renderer)return false;
+            auto r=renderer.get();
+            auto ink=[&](Uint8 red,Uint8 green,Uint8 blue,Uint8 alpha=255){SDL_SetRenderDrawColor(r,red,green,blue,alpha);};
+            SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
+            ink(12,15,27,225);if(!SDL_RenderClear(r))return false;
+            ink(123,240,231);
+            if(!SDL_RenderDebugText(r,12,11,"PHITRIP / CONTROL DECK"))return false;
+            ink(200,205,221);
+            if(!SDL_RenderDebugText(r,12,27,"TAB CLOSE  /  ARROWS OR CLICK"))return false;
+            auto status=notice.empty()?(bpm>0?"Tempo estimate: "+std::to_string(bpm)+" BPM":"A: playback audio  /  X: surprise me"):std::string(notice);
+            if(!SDL_RenderDebugText(r,12,43,status.c_str()))return false;
+            for(int i=0;i<rowCount;i++){
+                const float y=float(rowY+i*rowH);
+                if(i==selected){
+                    ink(37,82,87,246);SDL_FRect bar{7,y,width-14.f,float(rowH)};
+                    if(!SDL_RenderFillRect(r,&bar))return false;
+                }
+                ink(232,236,244);
+                if(i<int(fields.size())){
+                    if(!SDL_RenderDebugText(r,12,y+4,fields[i].label))return false;
+                    auto v=value(look,i);
+                    ink(132,234,220);
+                    if(!SDL_RenderDebugText(r,168,y+4,v.c_str()))return false;
+                }else{
+                    ink(255,201,127);
+                    if(!SDL_RenderDebugText(r,12,y+4,actions[i-fields.size()]))return false;
+                }
+            }
+            if(!SDL_RenderPresent(r))return false;
+            auto* bytes=static_cast<Uint8*>(SDL_MapGPUTransferBuffer(a.gpu,transfer,true));
+            if(!bytes)return false;
+            for(int y=0;y<height;y++)std::memcpy(bytes+y*width*4,
+                 static_cast<const Uint8*>(surface->pixels)+y*surface->pitch,width*4);
+            SDL_UnmapGPUTransferBuffer(a.gpu,transfer);
+            SDL_GPUTextureTransferInfo src{};src.transfer_buffer=transfer;src.pixels_per_row=width;src.rows_per_layer=height;
+            SDL_GPUTextureRegion dst{};dst.texture=texture;dst.w=width;dst.h=height;dst.d=1;
+            auto copy=SDL_BeginGPUCopyPass(cmd);
+            SDL_UploadToGPUTexture(copy,&src,&dst,true);
+            SDL_EndGPUCopyPass(copy);
+            cached=std::move(signature);
+        }
+        SDL_GPUColorTargetInfo t{};t.texture=dest;t.load_op=SDL_GPU_LOADOP_LOAD;t.store_op=SDL_GPU_STOREOP_STORE;
+        auto pass=SDL_BeginGPURenderPass(cmd,&t,1,nullptr);
+        SDL_GPUViewport view{box.x,box.y,box.w,box.h,0,1};
+        SDL_SetGPUViewport(pass,&view);
+        SDL_BindGPUGraphicsPipeline(pass,pipeline);
+        SDL_GPUTextureSamplerBinding bindings[]{{texture,sampler},{texture,sampler}};
+        SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
+        alignas(16) float params[8]{box.w,box.h,box.x,box.y,0,0,-1,0};
+        SDL_PushGPUFragmentUniformData(cmd,0,params,sizeof params);
+        SDL_DrawGPUPrimitives(pass,3,1,0,0);
+        SDL_EndGPURenderPass(pass);
+        return true;
+    }
+};
+std::filesystem::path preset_path(){
+    const char* p=SDL_GetPrefPath("PHI369 Labs","PhiTrip");
+    if(!p)return {};
+    auto result=std::filesystem::u8path(p)/"visual-preset.phitrip";
+    SDL_free(const_cast<char*>(p));return result;
+}
+bool save_preset(const trip::deck::Look& look,const std::filesystem::path& p=preset_path()){
+    if(p.empty())return false;
+    const auto tmp=p.parent_path()/("visual-preset-"+std::to_string(SDL_GetTicksNS())+".tmp");
+    const auto data=trip::deck::encode(look);
+    const auto source=tmp.u8string(),target=p.u8string();
+    auto from=reinterpret_cast<const char*>(source.c_str());
+    const bool ok=SDL_SaveFile(from,data.data(),data.size()) &&
+        SDL_RenamePath(from,reinterpret_cast<const char*>(target.c_str()));
+    if(!ok)SDL_RemovePath(from);
+    return ok;
+}
+bool load_preset(trip::deck::Look& look,const std::filesystem::path& p=preset_path()){
+    if(p.empty())return false;
+    std::ifstream in(p,std::ios::binary);
+    if(!in)return false;
+    std::array<char,257> bytes{};
+    in.read(bytes.data(),bytes.size());
+    return in.eof()&&!in.bad()&&trip::deck::decode(std::string_view(bytes.data(),size_t(in.gcount())),look);
+}
