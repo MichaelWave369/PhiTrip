@@ -59,12 +59,16 @@ int main(int argc,char** argv){
         LivingGpu living;
         auto free_living=[&](LivingGpu* d){SDL_WaitForGPUIdle(a.gpu);d->release(a.gpu);};
         std::unique_ptr<LivingGpu,decltype(free_living)> lifeOwner(&living,free_living);
+        const trip::syn::Matrix* routed=nullptr;
+        trip::syn::Inputs synthetic{};
+        bool showMatrix=false;
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
                        int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1,bool life=false){
             trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
             u.audio_bass=bands.bass;u.audio_mid=bands.mid;u.audio_high=bands.high;
             u.zoom=zoom;u.angle=angle;u.depth=depth;u.audio_pulse=pulse;
             u.palette_style=float(palette);u.mix_scene=float(mix);u.mix_amount=amount;
+            if(routed)trip::syn::apply(*routed,synthetic,u,half,glow);
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
             if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow,life?&living:nullptr);
@@ -76,7 +80,8 @@ int main(int argc,char** argv){
                 draw_formation(cmd,out.get(),a.pipeline,u);
                 if(life)living.overlay(cmd,out.get(),u);
             }
-            if(panel>=0)require(overlay.draw(a,cmd,out.get(),{10,5,57,62},trip::deck::Look{},panel,120,""),"Control Deck overlay");
+            if(panel>=0)require(overlay.draw(a,cmd,out.get(),{10,5,57,62},trip::deck::Look{},panel,120,"",
+                false,1,0,showMatrix?routed:nullptr,0,panel,true),"Control Deck overlay");
             auto copy=SDL_BeginGPUCopyPass(cmd);
             SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
             SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=buffer.get();dst.pixels_per_row=w;dst.rows_per_layer=h;
@@ -135,6 +140,32 @@ int main(int argc,char** argv){
         auto carryPlain=frame(next,1.8f,false);
         if(count_delta(blend,blendPlain,1)||count_delta(carry,carryPlain,2)<=100)return 1;
         std::cout<<"Vulkan offscreen: 9/9 fixed scenes and automatic transition passed.\n";
+        {
+            auto world=trip::timeline(0,10);
+            auto flat=frame(world,.4f,false);
+            trip::syn::Matrix m;
+            routed=&m;synthetic={1,0,0,0,0};
+            require(frame(world,.4f,false)==flat,"Classic routing bypass");
+            m.custom=true;
+            for(auto& row:m.cells)row.fill(0);
+            require(frame(world,.4f,false)==flat,"Zero routes leave pixels unchanged");
+            for(int col=0;col<trip::syn::cols;col++){
+                m.cells[0].fill(0);m.cells[0][col]=3;
+                if(col==4){
+                    a.history.reset();frame(world,.4f,true);auto longer=frame(world,2.55f,true);
+                    synthetic={};a.history.reset();frame(world,.4f,true);auto normal=frame(world,2.55f,true);
+                    require(count_delta(longer,normal,2)>60,"Trail mapping affects history");
+                    synthetic={1,0,0,0,0};
+                }else require(count_delta(flat,frame(world,.4f,false),2)>100,"Matrix target affects pixels");
+            }
+            synthetic={};require(frame(world,.4f,false)==flat,"Silence restores exact baseline");
+            showMatrix=true;
+            auto a0=frame(world,.4f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,0);
+            auto a1=frame(world,.4f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,1);
+            require(count_delta(a0,flat,2)>500&&count_delta(a0,a1,2)>20,"Rendered matrix cursor moves");
+            routed=nullptr;showMatrix=false;a.history.reset();
+            std::cout<<"Vulkan Synesthesia: six independent targets, silence, and matrix overlay passed.\n";
+        }
         auto sample=trip::timeline(0,1);
         auto off=frame(sample,.23f,false);
         std::array<std::vector<Uint8>,5> versions;

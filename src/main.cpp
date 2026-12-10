@@ -3,6 +3,7 @@
 #include <SDL3/SDL_main.h>
 #endif
 #include "core.hpp"
+#include "synesthesia.hpp"
 #include "deck.hpp"
 #include "canvas.hpp"
 #include "display_route.hpp"
@@ -171,7 +172,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.8 | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.9 | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -208,6 +209,10 @@ int run(const trip::Options& opts) {
     look.scene=opts.scene;look.trails=opts.trails;
     auto& [chosen,symmetry,trails,effect,lengthStep,speedStep,glow,zoom,rotation,depth,
            palette,hue,mix,mixAmount,sensitivity,beatRipples]=look;
+    trip::syn::Matrix matrix;
+    trip::syn::Envelope envelope;
+    bool matrixOpen=false;
+    int matrixRow=0,matrixCol=0;
     int trailFrames=0,deckRow=0;
     std::string deckNotice;
     float quality=saver?.45f:.8f,moveX=0,moveY=0;
@@ -231,7 +236,7 @@ int run(const trip::Options& opts) {
         const auto life=trip::living::recipes[int(livingStyle)].name;
         auto evo=std::string(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
         SDL_SetWindowTitle(app.window,(std::string("PhiTrip | ")+(trip::worlds_bank(chosen)?"New Worlds":"Classic")+" | "+trip::deck::value(look,0)+" | "+evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
-            " | MIDI: "+midi.label()+" | "+(caption+10)+resonance).c_str());
+            (matrix.custom?" | MATRIX":" | CLASSIC AUDIO")+" | MIDI: "+midi.label()+" | "+(caption+10)+resonance).c_str());
     };
     title();
     int frames=0;
@@ -289,6 +294,18 @@ int run(const trip::Options& opts) {
                 }
                 if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN||e.type==SDL_EVENT_KEY_DOWN||e.type==SDL_EVENT_MOUSE_WHEEL)running=false;
             }
+            if(matrixOpen&&e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT){
+                int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
+                auto box=trip::deck::layout(float(ww),float(hh));
+                if(box.w>0&&box.h>0){
+                    auto cell=trip::syn::hit((e.button.x-box.x)*trip::deck::width/box.w,
+                        (e.button.y-box.y)*trip::deck::height/box.h);
+                    if(cell.row>=0){
+                        matrixRow=cell.row;matrixCol=cell.col;
+                        matrix.cycle_cell(matrixRow,matrixCol,(SDL_GetModState()&SDL_KMOD_SHIFT)?-1:1);
+                    }
+                }
+            }
             if(deckOpen&&e.type==SDL_EVENT_MOUSE_BUTTON_DOWN&&e.button.button==SDL_BUTTON_LEFT){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));
@@ -299,10 +316,25 @@ int run(const trip::Options& opts) {
                 auto k=e.key.key;
                 if(e.key.repeat&&k!=SDLK_PLUS&&k!=SDLK_EQUALS&&k!=SDLK_MINUS&&
                    k!=SDLK_LEFTBRACKET&&k!=SDLK_RIGHTBRACKET&&
-                   !(deckOpen&&(k==SDLK_LEFT||k==SDLK_RIGHT||k==SDLK_UP||k==SDLK_DOWN)))continue;
+                   !((deckOpen||matrixOpen)&&(k==SDLK_LEFT||k==SDLK_RIGHT||k==SDLK_UP||k==SDLK_DOWN)))continue;
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
-                if(k==SDLK_TAB){deckOpen=!deckOpen;continue;}
+                if(k==SDLK_TAB){deckOpen=!deckOpen;matrixOpen=false;continue;}
+                if(k==SDLK_F5){matrixOpen=!matrixOpen;deckOpen=false;continue;}
+                if(k==SDLK_F6){
+                    matrix.custom=!matrix.custom;envelope={};app.history.reset();title();continue;
+                }
+                if(matrixOpen){
+                    if(k==SDLK_UP||k==SDLK_DOWN){
+                        matrixRow=trip::cycle(matrixRow,trip::syn::rows,k==SDLK_UP?-1:1);continue;
+                    }
+                    if(k==SDLK_LEFT||k==SDLK_RIGHT){
+                        matrixCol=trip::cycle(matrixCol,trip::syn::cols,k==SDLK_LEFT?-1:1);continue;
+                    }
+                    if(k==SDLK_RETURN){
+                        matrix.cycle_cell(matrixRow,matrixCol,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);continue;
+                    }
+                }
                 if(k==SDLK_F2){
                     if(e.key.mod&SDL_KMOD_SHIFT)midi.stop();else midi.cycle_input();
                     deckNotice="MIDI: "+midi.label();title();continue;
@@ -411,6 +443,9 @@ int run(const trip::Options& opts) {
         if(currentAudio!=audioState){audioState=currentAudio;title();}
         if(currentAudio!=trip::audio::Status::active)music={};
         else if(!paused)music=audio.reading();
+        if(!beatRipples)envelope.value[3]=0;
+        envelope.tick(trip::syn::read(music,sensitivity,beatRipples!=0),float(dt),
+            matrix.custom&&currentAudio==trip::audio::Status::active,paused);
         if(displayedTempo!=music.rhythm.bpm){displayedTempo=music.rhythm.bpm;title();}
         if(!saver&&midi.consume(look)){
             evolution.stop();evolution.forget_glide();title();
@@ -439,6 +474,8 @@ int run(const trip::Options& opts) {
             u.depth=visual.depth;
             u.palette_style=float(palette);u.mix_scene=float(mix);
             u.mix_amount=visual.mix;
+            float frameHalf=visual.half, frameGlow=visual.glow;
+            trip::syn::apply(matrix,envelope.value,u,frameHalf,frameGlow);
             LivingGpu* layer=nullptr;
             if(livingStyle!=trip::living::Style::off){
                 try{
@@ -451,7 +488,7 @@ int run(const trip::Options& opts) {
                 }
             }
             bool use_buffers=false;
-            if(trails||visual.glow>0.f){
+            if(trails||frameGlow>0.f){
                 try{use_buffers=prepare_trails(app,w,h);}
                 catch(const std::exception& e){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Feedback: %s",e.what());}
                 if(!use_buffers){
@@ -461,24 +498,25 @@ int run(const trip::Options& opts) {
                 }
             }else if(app.fresh)app.drop_trails();
             if(use_buffers&&trails)
-                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,visual.half,effect,visual.glow,layer);
-            else if(use_buffers&&visual.glow>0.f){
+                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,frameHalf,effect,frameGlow,layer);
+            else if(use_buffers&&frameGlow>0.f){
                 u.resolution[0]=float(app.extent.w);u.resolution[1]=float(app.extent.h);
                 draw_formation(cmd,app.fresh,app.pipeline,u);
                 if(layer)layer->overlay(cmd,app.fresh,u);
-                draw_glow(app,cmd,app.fresh,image,w,h,visual.glow);
+                draw_glow(app,cmd,app.fresh,image,w,h,frameGlow);
             }else{
                 draw_formation(cmd,image,app.pipeline,u);
                 if(layer)layer->overlay(cmd,image,u);
             }
-            if(deckOpen){
+            if(deckOpen||matrixOpen){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));
                 const float sx=float(w)/std::max(1,ww),sy=float(h)/std::max(1,hh);
                 try{
-                    if(!deckGpu.draw(app,cmd,image,{box.x*sx,box.y*sy,box.w*sx,box.h*sy},look,deckRow,displayedTempo,deckNotice,evolution.active,evolution.pace,favoriteSlot))
+                    if(!deckGpu.draw(app,cmd,image,{box.x*sx,box.y*sy,box.w*sx,box.h*sy},look,deckRow,displayedTempo,deckNotice,evolution.active,evolution.pace,favoriteSlot,
+                        matrixOpen?&matrix:nullptr,matrixRow,matrixCol,currentAudio==trip::audio::Status::active))
                         throw std::runtime_error("Control Deck unavailable");
-                }catch(const std::exception& ex){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());deckOpen=false;}
+                }catch(const std::exception& ex){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());deckOpen=false;matrixOpen=false;}
             }
         }
         require(SDL_SubmitGPUCommandBuffer(cmd),"Submit GPU commands");

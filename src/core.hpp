@@ -33,7 +33,7 @@ struct alignas(16) Uniforms {
     float hue, motion, symmetry, padding;
     float audio_bass=0, audio_mid=0, audio_high=0, audio_pulse=0;
     float zoom=1, angle=0, depth=0, dimension_pad=0;
-    float palette_style=0, mix_scene=-1, mix_amount=0, palette_pad=0;
+    float palette_style=0, mix_scene=-1, mix_amount=0, audio_warp=0;
 };
 static_assert(sizeof(Uniforms)==96);
 inline bool number(std::string_view s, int& n) {

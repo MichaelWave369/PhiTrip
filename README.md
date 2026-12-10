@@ -199,3 +199,16 @@ it is not a physical lensing simulation. Existing trails, symmetry, audio,
 palettes and depth are still available. **Q** reduces shader work if needed.
 Old favorites still load; favorites saved with a New Worlds scene or mix
 require this or a later compatible build. No new audio capture permissions.
+
+
+## R0.9 Synesthesia (first matrix)
+
+- **A** opts in to Windows playback audio. **F5** opens the matrix, **F6** switches
+  between Classic response (startup default) and Custom. Neither F5 nor F6 starts capture.
+- Click a cell or use arrows and Enter to cycle Off, Low, Medium and High.
+  Shift-click or Shift-Enter cycles backwards. Multiple inputs can target one control.
+- Bass, mids, treble, beat and blended energy can drive zoom, rotation, glow,
+  warp, trail length and hue. A short attack and slower release smooth the routes.
+- **T** enables trails separately, **N** mutes the beat input, and **B** keeps the
+  existing overall sensitivity. It works in both formation banks. Matrix edits are
+  session-only, separate from favorites. No audio is recorded or uploaded.

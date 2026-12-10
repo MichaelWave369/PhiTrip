@@ -36,12 +36,14 @@ struct DeckGpu {
     }
     bool draw(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest,trip::deck::Layout box,
               const trip::deck::Look& look,int selected,int bpm,std::string_view notice,
-              bool evolving=false,unsigned pace=1,unsigned slot=0){
+              bool evolving=false,unsigned pace=1,unsigned slot=0,
+              const trip::syn::Matrix* matrix=nullptr,int matrixRow=0,int matrixCol=0,bool audioActive=false){
         using namespace trip::deck;
         if(box.w<1||box.h<1)return true;
         if(!prepare(a))return false;
         std::string signature=encode(look)+std::to_string(selected)+":"+std::to_string(bpm)+":"+std::string(notice)+":"+
           std::to_string(evolving)+":"+std::to_string(pace)+":"+std::to_string(slot);
+        if(matrix)signature="matrix:"+matrix->signature(matrixRow,matrixCol)+char('0'+audioActive);
         if(signature!=cached){
             std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
                 SDL_CreateSurface(width,height,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
@@ -54,6 +56,37 @@ struct DeckGpu {
             SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
             ink(12,15,27,225);if(!SDL_RenderClear(r))return false;
             ink(123,240,231);
+            if(matrix){
+                using namespace trip::syn;
+                if(!SDL_RenderDebugText(r,12,11,"PHITRIP / SYNESTHESIA"))return false;
+                ink(200,205,221);
+                if(!SDL_RenderDebugText(r,12,31,"F5 CLOSE  /  F6 CLASSIC OR CUSTOM"))return false;
+                if(!SDL_RenderDebugText(r,12,52,"ARROWS + ENTER / CLICK TO SET"))return false;
+                if(!SDL_RenderDebugText(r,12,72,audioActive?"AUDIO ACTIVE":"A: ENABLE PLAYBACK AUDIO"))return false;
+                for(int c=0;c<cols;c++){
+                    if(!SDL_RenderDebugText(r,cellX+c*cellW+4,99,targets[c]))return false;
+                }
+                for(int j=0;j<rows;j++){
+                    ink(232,236,244);
+                    if(!SDL_RenderDebugText(r,12,cellY+j*cellH+11,sources[j]))return false;
+                    for(int c=0;c<cols;c++){
+                        bool selected=j==matrixRow&&c==matrixCol;
+                        auto amount=matrix->cells[j][c];
+                        if(selected)ink(159,103,50);
+                        else if(amount>0)ink(38,71+Uint8(amount*14),85);
+                        else ink(26,31,48);
+                        SDL_FRect rect{cellX+c*cellW,cellY+j*cellH,cellW-3,cellH-4};
+                        if(!SDL_RenderFillRect(r,&rect))return false;
+                        ink(241,247,250);
+                        if(!SDL_RenderDebugText(r,rect.x+7,rect.y+11,strengths[amount]))return false;
+                    }
+                }
+                ink(132,234,220);
+                if(!SDL_RenderDebugText(r,12,326,matrix->custom?"MODE: CUSTOM MATRIX":"MODE: CLASSIC (MATRIX BYPASSED)"))return false;
+                if(!SDL_RenderDebugText(r,12,352,"T ENABLES TRAILS / N MUTES BEAT"))return false;
+                if(!SDL_RenderDebugText(r,12,373,"SHIFT+ENTER / SHIFT+CLICK REVERSE"))return false;
+                if(!SDL_RenderDebugText(r,12,394,"ROUTES ARE CURRENT SESSION ONLY"))return false;
+            }else{
             if(!SDL_RenderDebugText(r,12,11,"PHITRIP / CONTROL DECK"))return false;
             ink(200,205,221);
             if(!SDL_RenderDebugText(r,12,27,"TAB CLOSE  /  ARROWS OR CLICK"))return false;
@@ -81,6 +114,7 @@ struct DeckGpu {
                     if(which==5)v=std::to_string(slot+1)+"/9";
                     if(!v.empty()&&!SDL_RenderDebugText(r,192,y+4,v.c_str()))return false;
                 }
+            }
             }
             if(!SDL_RenderPresent(r))return false;
             auto* bytes=static_cast<Uint8*>(SDL_MapGPUTransferBuffer(a.gpu,transfer,true));

@@ -1,4 +1,5 @@
 #include "core.hpp"
+#include "synesthesia.hpp"
 #include "deck.hpp"
 #include "living.hpp"
 #include "canvas.hpp"
@@ -50,6 +51,31 @@ int main(){
     trip::deck::Look newLook,newCopy;newLook.scene=worlds_auto;newLook.mix=11;
     check(trip::deck::decode(trip::deck::encode(newLook),newCopy)&&newCopy==newLook);
     std::cout<<"New Worlds: bank, wrap, empty slots, CLI and recipe roundtrip passed\n";
+    {
+        namespace syn=trip::syn;
+        syn::Matrix m;
+        syn::Inputs signal{1,1,1,1,1};
+        check(syn::route(m,signal)==std::array<float,syn::cols>{});
+        Uniforms u{};u.audio_bass=.8f;float half=.4f,glow=0;
+        syn::apply(m,signal,u,half,glow);
+        check(u.audio_bass==.8f&&u.zoom==1&&half==.4f&&glow==0);
+        m.custom=true;
+        for(auto& row:m.cells)row.fill(0);
+        m.cycle_cell(0,0,-1);m.cycle_cell(4,0,-1);m.cycle_cell(-1,0);
+        auto out=syn::route(m,signal);check(out[0]==1&&out[1]==0);
+        signal[0]=NAN;signal[4]=INFINITY;check(syn::route(m,signal)[0]==0);
+        auto cell=syn::hit(syn::cellX+5*syn::cellW+1,syn::cellY+4*syn::cellH+1);
+        check(cell.row==4&&cell.col==5&&syn::hit(1,1).row==-1);
+        syn::Envelope env;
+        env.tick({1,0,0,0,0},.05f,true,false);
+        float a=env.value[0];check(a>.63f&&a<.64f);
+        env.tick({},.05f,true,true);check(env.value[0]==a);
+        env.tick({},.05f,true,false);check(env.value[0]<a&&env.value[0]>.49f);
+        env.tick({},.05f,false,true);check(env.value==syn::Inputs{});
+        trip::audio::Reading r{};r.rhythm.pulse=.9f;
+        check(syn::read(r,0,false)[3]==0&&syn::read(r,0,true)[3]==.9f);
+        std::cout<<"Synesthesia: classic bypass, routing, hit bounds, smoothing, pause and audio-off reset passed.\n";
+    }
     auto small=trail_extent(257,321),big=trail_extent(3840,2160),tall=trail_extent(1080,1920);
     check(small.w==257&&small.h==321&&big.w==1280&&big.h==720);
     check(tall.w<=1280&&tall.h==720&&trail_extent(0,2).h==0);
