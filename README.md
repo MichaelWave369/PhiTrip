@@ -212,3 +212,49 @@ require this or a later compatible build. No new audio capture permissions.
 - **T** enables trails separately, **N** mutes the beat input, and **B** keeps the
   existing overall sensitivity. It works in both formation banks. Matrix edits are
   session-only, separate from favorites. No audio is recorded or uploaded.
+
+
+## R0.10 Living Universe (Dye Flow)
+
+**L** cycles the living layers; **Shift+L** cycles backwards. From Off,
+Shift+L selects **Dye Flow**. **K** reseeds it and **Space** freezes the field.
+The original Coral, Veins and Maze layers are unchanged.
+
+Dye Flow stores two dye concentrations on the GPU and transports them
+through a prescribed vortex field at 60 fixed steps per second (bounded
+catch-up). It is stateful dye advection, not a pressure-solved fluid solver.
+It works without audio. With playback audio enabled, Classic bass or
+Custom Warp routing can push the flow. Try **T** for an additional trail
+over the dye. Changing formation does not reset the underlying dye field.
+
+Favorites store the layer and seed, not the live dye field or audio state.
+Older favorites remain readable. A favorite using Dye Flow needs R0.10 or later.
+
+
+## R0.11 Visual DNA
+
+Save two looks to different favorite slots (**U** selects a slot, **P** saves it).
+Press **F7**, select Parent A and B with the arrow keys or click their rows,
+then choose **Breed** and press Enter. Offspring cycles through nine variations.
+Preview starts an audition; close with **F7** or **Esc** to restore the prior recipe.
+Simulation and trail history restart when a recipe is previewed or restored.
+
+**Save to free slot** publishes the selected offspring only to an empty slot
+from 2 to 9, reserving slot 1 for legacy compatibility. It never replaces an
+existing favorite. The file contains both exact parent recipes, their slot
+numbers, the seed and offspring index, so it can be reopened without the
+original parent slots. Saving requires a filesystem that supports hard links.
+Normal favorites remain compatible; the Visual DNA recipe needs R0.11 or newer.
+
+
+## R0.12 Timeweaver
+
+- **F8** cycles the formation clock: Forward, Reverse, Hold, Half.
+- **F9** cycles the living layer clock: Forward, Hold, Half, Double.
+- Hold Shift with either key to cycle backwards. **Space** still pauses both.
+- Try **Shift+L** from Off for Dye Flow, then **F8** once: the scene
+  reverses while the dye keeps moving forward. **F9** once freezes the dye.
+- The formation clock changes on the current frame without jumping time.
+  Autoplay selection, audio, and trail decay do not reverse. Hold freezes
+  procedural time, not audio modulation or trail feedback. The living clock
+  does not rewind state. Clocks reset on relaunch and are not stored in favorites.

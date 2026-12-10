@@ -26,7 +26,7 @@ inline bool decode(std::string_view s,Favorite& f){
         s.remove_prefix(e+1);return true;
     };
     Favorite candidate;int layer=0,seed=0;
-    if(!next(layer)||layer<0||layer>3||!next(seed)||seed<0||seed>65535||
+    if(!next(layer)||!living::valid(layer)||!next(seed)||seed<0||seed>65535||
        !deck::decode(s,candidate.look))return false;
     candidate.layer=living::Style(layer);candidate.seed=unsigned(seed);f=candidate;return true;
 }
