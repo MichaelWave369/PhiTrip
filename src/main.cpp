@@ -9,6 +9,7 @@
 #include "touch.hpp"
 #include "holographic.hpp"
 #include "performance.hpp"
+#include "clip.hpp"
 #include "deck.hpp"
 #include "canvas.hpp"
 #include "display_route.hpp"
@@ -177,7 +178,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.15 | F12 clean screenshot | F4 then 4 Prism Observatory | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-4), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..13 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.16 | Shift+F12 clip | F12 clean screenshot | F4 then 4 Prism Observatory | F10 touch | F8 scene time, F9 living time | F7 Visual DNA | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-4), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..13 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -200,7 +201,13 @@ int run(const trip::Options& opts) {
     app.format=SDL_GetGPUSwapchainTextureFormat(app.gpu,app.window);
     app.pipeline=create_pipeline(app);
     bool running=true,paused=false,deckOpen=false,stillRequested=false;
-    std::string stillStatus;
+    std::string stillStatus,clipStatus;
+    std::optional<trip::clip::Writer> clip;
+    trip::clip::Clock clipClock;
+    std::unique_ptr<trip::performance::Still> clipRead;
+    auto releaseClipCanvas=[&](SDL_GPUTexture* p){SDL_ReleaseGPUTexture(app.gpu,p);};
+    std::unique_ptr<SDL_GPUTexture,decltype(releaseClipCanvas)> clipCanvas(nullptr,releaseClipCanvas);
+    Uint32 clipW=0,clipH=0;
     DeckGpu deckGpu;
     LivingGpu living;
     auto livingCleanup=[&](LivingGpu* p){SDL_WaitForGPUIdle(app.gpu);p->release(app.gpu);};
@@ -253,7 +260,39 @@ int run(const trip::Options& opts) {
         auto evo=std::string(evolution.active?trip::canvas::paces[evolution.pace]:"Evolve off");
         SDL_SetWindowTitle(app.window,(std::string("PhiTrip | ")+(trip::worlds_bank(chosen)?"New Worlds":"Classic")+" | "+trip::deck::value(look,0)+" | "+evo+" | Slot "+std::to_string(favoriteSlot+1)+" | Living: "+life+
             (touch.enabled?" | TOUCH ON":"")+" | Time: "+trip::weaver::sceneModes[clocks.scene].label+"/"+trip::weaver::lifeModes[clocks.living].label+
-            (matrix.custom?" | MATRIX":" | CLASSIC AUDIO")+" | MIDI: "+midi.label()+" | "+(caption+10)+resonance+stillStatus).c_str());
+            (matrix.custom?" | MATRIX":" | CLASSIC AUDIO")+" | MIDI: "+midi.label()+" | "+(caption+10)+resonance+stillStatus+clipStatus).c_str());
+    };
+    auto dropClip=[&]{
+        clipRead.reset();clipCanvas.reset();clip.reset();clipW=clipH=0;
+    };
+    auto finishClip=[&]{
+        if(!clip)return;
+        std::filesystem::path output;
+        const auto count=clip->count();
+        try{output=clip->finish();}
+        catch(const std::exception& ex){SDL_SetError("%s",ex.what());}
+        if(output.empty()){
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Clip: %s",SDL_GetError());
+            clipStatus=" | Clip not saved";
+        }else{
+            const auto path=output.u8string();
+            SDL_Log("Clip saved (%u frames at 20 fps): %s",count,reinterpret_cast<const char*>(path.c_str()));
+            clipStatus=" | Clip saved ("+std::to_string(count)+" frames)";
+        }
+        dropClip();title();
+    };
+    auto startClip=[&]{
+        try{
+            const auto root=trip::performance::root_path();
+            clip.emplace();
+            if(root.empty()||!clip->open(root))throw std::runtime_error(SDL_GetError());
+            clipClock={SDL_GetTicksNS(),trip::clip::no_slot};
+            clipStatus=" | REC CLIP";title();
+            SDL_Log("Clip started: visual only, up to five seconds.");
+        }catch(const std::exception& ex){
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Clip: %s",ex.what());dropClip();
+            clipStatus=" | Clip unavailable";title();
+        }
     };
     title();
     int frames=0;
@@ -417,7 +456,11 @@ int run(const trip::Options& opts) {
                 }
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
-                if(k==SDLK_F12&&opts.mode==trip::Mode::live){stillRequested=true;continue;}
+                if(k==SDLK_F12&&opts.mode==trip::Mode::live){
+                    if(e.key.mod&SDL_KMOD_SHIFT){if(clip)finishClip();else if(running)startClip();}
+                    else stillRequested=true;
+                    continue;
+                }
                 if(k==SDLK_F7){dnaOpen=true;deckOpen=false;matrixOpen=false;continue;}
                 if(dnaOpen){
                     if(k==SDLK_UP||k==SDLK_DOWN){
@@ -581,6 +624,8 @@ int run(const trip::Options& opts) {
         auto visual=evolution.appearance(look,animationTime);
         if(dnaOpen||matrixOpen||deckOpen||paused)touch.cancel_drag();
         touch.tick(float(dt),paused);
+        const auto clipNow=SDL_GetTicksNS();
+        if(clip&&(clipClock.expired(clipNow)||!running))finishClip();
         const auto ticks=clocks.slice(dt,paused);
         sceneTime+=ticks.schedule;
         animationTime+=ticks.scene*visual.speed;
@@ -593,6 +638,7 @@ int run(const trip::Options& opts) {
         }
         bool updated=false;
         std::optional<trip::performance::Still> still;
+        bool clipFrame=false;
         if(image){
             if(stillRequested&&running){
                 stillRequested=false;
@@ -602,7 +648,23 @@ int run(const trip::Options& opts) {
                     still.reset();stillStatus=" | Screenshot unavailable";title();
                 }
             }
-            auto* canvas=still?still->texture:image;
+            const auto slot=clip?clipClock.due(SDL_GetTicksNS()):trip::clip::no_slot;
+            if(clip&&slot!=trip::clip::no_slot){
+                clipClock.visited=slot;
+                if(!clipRead){
+                    clipRead=std::make_unique<trip::performance::Still>(app.gpu);
+                    if(!clipRead->prepare(app.format,trip::clip::width,trip::clip::height))
+                        clipRead.reset();
+                }
+                if(!still&&(!clipCanvas||clipW!=w||clipH!=h)){
+                    clipCanvas.reset(trip::performance::supported_extent(w,h)?
+                        trip::performance::canvas_target(app.gpu,app.format,w,h):nullptr);
+                    clipW=w;clipH=h;
+                }
+                clipFrame=clipRead&&(still||clipCanvas);
+                if(!clipFrame)finishClip();
+            }
+            auto* canvas=still?still->texture:clipFrame?clipCanvas.get():image;
             auto s=trip::timeline(sceneTime,chosen);
             trip::Uniforms u{{float(w),float(h)},float(animationTime),1.f,float(s.a),float(s.b),s.blend,quality,visual.hue,1.f,float(symmetry),0.f};
             u.audio_bass=trip::audio::boost(music.bands.bass,sensitivity);
@@ -654,6 +716,8 @@ int run(const trip::Options& opts) {
                 if(layer)layer->overlay(cmd,canvas,u);
             }
             if(still)still->copy_clean_frame(cmd,image);
+            else if(clipFrame)trip::performance::display_canvas(cmd,canvas,image,w,h);
+            if(clipFrame)trip::clip::read_frame(*clipRead,cmd,canvas,w,h);
             if(deckOpen||matrixOpen||dnaOpen){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));
@@ -670,26 +734,34 @@ int run(const trip::Options& opts) {
                 }catch(const std::exception& ex){SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());restoreDNA();deckOpen=false;matrixOpen=false;dnaOpen=false;}
             }
         }
-        if(still){
+        if(still||clipFrame){
             auto releaseFence=[&](SDL_GPUFence* f){SDL_ReleaseGPUFence(app.gpu,f);};
             std::unique_ptr<SDL_GPUFence,decltype(releaseFence)> fence(
                 require(SDL_SubmitGPUCommandBufferAndAcquireFence(cmd),"Submit screenshot frame"),releaseFence);
             std::filesystem::path output;
-            if(auto* raw=fence.get();SDL_WaitForGPUFences(app.gpu,true,&raw,1)){
-                try{
-                    std::unique_ptr<char,decltype(&SDL_free)> local(SDL_GetPrefPath("PhiTrip","PhiTrip"),SDL_free);
-                    if(local)output=still->save(std::filesystem::u8path(local.get())/"Captures");
-                }catch(const std::exception& ex){SDL_SetError("%s",ex.what());}
+            auto* raw=fence.get();
+            const bool completed=SDL_WaitForGPUFences(app.gpu,true,&raw,1);
+            if(clipFrame&&(!completed||!trip::clip::write_frame(*clipRead,*clip))){
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Clip frame: %s",SDL_GetError());
+                dropClip();clipStatus=" | Clip failed";title();
             }
-            if(output.empty()){
-                stillStatus=" | Screenshot failed";
-                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Screenshot: %s",SDL_GetError());
-            }else{
-                stillStatus=" | Screenshot saved";
-                const auto path=output.u8string();
-                SDL_Log("Screenshot saved: %s",reinterpret_cast<const char*>(path.c_str()));
+            if(still){
+                if(completed){
+                    try{
+                        const auto root=trip::performance::root_path();
+                        if(!root.empty())output=still->save(root);
+                    }catch(const std::exception& ex){SDL_SetError("%s",ex.what());}
+                }
+                if(output.empty()){
+                    stillStatus=" | Screenshot failed";
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"Screenshot: %s",SDL_GetError());
+                }else{
+                    stillStatus=" | Screenshot saved";
+                    const auto path=output.u8string();
+                    SDL_Log("Screenshot saved: %s",reinterpret_cast<const char*>(path.c_str()));
+                }
+                title();
             }
-            title();
         }else require(SDL_SubmitGPUCommandBuffer(cmd),"Submit GPU commands");
         if(updated){app.history.submitted();trailFrames++;}
         if(image){frames++;reportFrames++;}
@@ -702,6 +774,7 @@ int run(const trip::Options& opts) {
         }
         if(now-begin<framePeriod)SDL_DelayPrecise(framePeriod-(now-begin));
     }
+    if(clip)finishClip();
     if(opts.frames>0){
         require(frames>=opts.frames,"Smoke test ended before target frames");
         require(SDL_WaitForGPUIdle(app.gpu),"Wait for smoke test");
