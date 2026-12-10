@@ -1,4 +1,4 @@
-# PhiTrip - Motion Clips (R0.16)
+# PhiTrip - Share Clips (R0.17)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video input, AI inference, telemetry, or network calls at runtime.
@@ -315,3 +315,18 @@ never a published AVI. No encoder installation is needed. For a compact
 copy using an existing FFmpeg installation, you can optionally convert:
 
     ffmpeg -n -i PhiTrip.avi -c:v libx264 -pix_fmt yuv420p PhiTrip.mp4
+
+
+## R0.17 Share Clips (Windows)
+
+Press **Ctrl+Shift+F12** to take a clip and export a compact, silent
+H.264 MP4 beside the original AVI. Press the shortcut again to stop early,
+or let it stop after five seconds. The window title reports when the MP4
+is ready. It has the same 640x360, 20 fps bounds as the original clip.
+The original AVI is always retained, including when Windows Media Foundation
+is missing or the export fails. Wait for the current export before starting
+another clip; closing PhiTrip waits for that one export to finish.
+
+**Shift+F12** still saves AVI only. **F12** still saves a BMP.
+Nothing is uploaded, no audio is recorded and there is no FFmpeg dependency.
+This release does not sync to a song or add a larger recording mode.

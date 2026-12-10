@@ -57,6 +57,7 @@ public:
         }
     }
     Uint32 count()const{return count_;}
+    Uint64 first_chunk()const{return Uint64(movi_+8);}
     bool open(const fs::path& root){
         std::error_code ec;
         fs::create_directories(root,ec);
