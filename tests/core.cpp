@@ -1,4 +1,6 @@
 #include "core.hpp"
+#include "dna.hpp"
+#include "timeweaver.hpp"
 #include "synesthesia.hpp"
 #include "deck.hpp"
 #include "living.hpp"
@@ -76,6 +78,46 @@ int main(){
         check(syn::read(r,0,false)[3]==0&&syn::read(r,0,true)[3]==.9f);
         std::cout<<"Synesthesia: classic bypass, routing, hit bounds, smoothing, pause and audio-off reset passed.\n";
     }
+    {
+        dna::Record r; r.family.seed=0xfedcba98u;r.family.slotA=2;r.family.slotB=6;
+        r.family.a.look.scene=11;r.family.a.look.speed=2;r.family.a.look.symmetry=4;r.family.a.layer=living::Style::dye_flow;
+        r.family.b.look.scene=4;r.family.b.look.speed=38;r.family.b.look.palette=5;
+        std::array<bool,10> hues{};
+        for(unsigned i=0;i<dna::children;i++){
+            r.index=i;
+            auto original=r;auto kid=dna::child(r);check(r==original);
+            check(!hues[kid.look.hue]);hues[kid.look.hue]=true;
+            check(kid.look.scene==(i%2?4:11)&&kid.look.palette==(i%2?0:5));
+            dna::Record reopened;
+            check(dna::decode(dna::encode(r),reopened)&&reopened==r&&dna::child(reopened)==kid);
+            canvas::Favorite f;check(dna::decode_favorite(dna::encode(r),f)&&f==kid);
+            check(!dna::decode(dna::encode(r)+"garbage",reopened)&&reopened==r);
+        }
+        r.family.slotB=r.family.slotA;dna::Record out;check(!dna::decode(dna::encode(r),out));
+        std::cout<<"Visual DNA: nine deterministic children, bounded lineage and malformed refusal passed.\n";
+    }
+    {
+        weaver::Clocks c;
+        auto standard=c.slice(.05,false);
+        check(standard.schedule==.05&&standard.scene==.05&&standard.living==.05);
+        c.step_scene(1);
+        auto reverse=c.slice(.05,false);
+        check(reverse.scene==-.05&&reverse.schedule==.05&&reverse.living==.05);
+        c.step_living(1);
+        auto frozen=c.slice(.05,false);
+        check(frozen.living==0&&frozen.scene==-.05&&c.living_held());
+        c.step_scene(1);c.step_living(1);
+        auto split=c.slice(.06,false);
+        check(split.scene==0&&split.living==.03&&split.schedule==.06);
+        c.step_scene(1);c.step_living(1);
+        auto scaled=c.slice(12,false);
+        check(scaled.scene==.05&&scaled.living==.2&&scaled.schedule==.1);
+        auto paused=c.slice(.05,true);
+        check(paused.scene==0&&paused.living==0&&paused.schedule==0);
+        check(c.slice(NAN,false).scene==0&&c.slice(-1,false).living==0);
+        c.step_scene(-1);check(c.slice(.1,false).scene==0);
+        std::cout<<"Timeweaver: reversible scene clock, independent living clock, forward dwell and full pause passed.\n";
+    }
     auto small=trail_extent(257,321),big=trail_extent(3840,2160),tall=trail_extent(1080,1920);
     check(small.w==257&&small.h==321&&big.w==1280&&big.h==720);
     check(tall.w<=1280&&tall.h==720&&trail_extent(0,2).h==0);
@@ -126,7 +168,14 @@ int main(){
         check(totalA==240&&totalB==240);
         check(a.advance(8,true)==0&&a.advance(8,false)==max_steps);
         check(a.advance(-.01,false)==0&&a.advance(INFINITY,false)==0);
-        check(next(Style::maze)==Style::off&&next(Style::off,-1)==Style::maze);
+        check(next(Style::maze)==Style::dye_flow&&next(Style::off,-1)==Style::dye_flow);
+        check(next(Style::dye_flow)==Style::off&&!valid(5)&&!valid(-1));
+        Clock fast,slow;
+        unsigned nFast=0,nSlow=0;
+        for(int i=0;i<60;i++)nFast+=fast.advance(1./60,false,flow_cadence);
+        for(int i=0;i<30;i++)nSlow+=slow.advance(1./30,false,flow_cadence);
+        check(nFast==60&&nSlow==60&&fast.advance(2,true,flow_cadence)==0&&
+              fast.advance(2,false,flow_cadence)==max_steps);
     }
     {
         using namespace trip::canvas;

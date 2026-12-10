@@ -37,13 +37,18 @@ struct DeckGpu {
     bool draw(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* dest,trip::deck::Layout box,
               const trip::deck::Look& look,int selected,int bpm,std::string_view notice,
               bool evolving=false,unsigned pace=1,unsigned slot=0,
-              const trip::syn::Matrix* matrix=nullptr,int matrixRow=0,int matrixCol=0,bool audioActive=false){
+              const trip::syn::Matrix* matrix=nullptr,int matrixRow=0,int matrixCol=0,bool audioActive=false,
+              const std::array<std::string,6>* dnaRows=nullptr,std::string_view dnaNotice={}){
         using namespace trip::deck;
         if(box.w<1||box.h<1)return true;
         if(!prepare(a))return false;
         std::string signature=encode(look)+std::to_string(selected)+":"+std::to_string(bpm)+":"+std::string(notice)+":"+
           std::to_string(evolving)+":"+std::to_string(pace)+":"+std::to_string(slot);
         if(matrix)signature="matrix:"+matrix->signature(matrixRow,matrixCol)+char('0'+audioActive);
+        if(dnaRows){
+            signature="dna:"+std::to_string(selected)+":"+std::string(dnaNotice);
+            for(const auto& v:*dnaRows)signature+=":"+v;
+        }
         if(signature!=cached){
             std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> surface(
                 SDL_CreateSurface(width,height,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
@@ -56,7 +61,27 @@ struct DeckGpu {
             SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
             ink(12,15,27,225);if(!SDL_RenderClear(r))return false;
             ink(123,240,231);
-            if(matrix){
+            if(dnaRows){
+                if(!SDL_RenderDebugText(r,12,11,"PHITRIP / VISUAL DNA"))return false;
+                ink(200,205,221);
+                if(!SDL_RenderDebugText(r,12,35,"F7 CLOSE / ARROWS + ENTER OR CLICK"))return false;
+                if(!SDL_RenderDebugText(r,12,59,"CHOOSE TWO SAVED FAVORITE SLOTS"))return false;
+                for(int row=0;row<int(dnaRows->size());row++){
+                    float y=93.f+35.f*row;
+                    if(row==selected){
+                        ink(37,82,87,246);SDL_FRect rect{8,y-4,width-16.f,23.f};
+                        if(!SDL_RenderFillRect(r,&rect))return false;
+                    }
+                    ink(232,236,244);
+                    if(!SDL_RenderDebugText(r,12,y,trip::dna::labels[row]))return false;
+                    ink(132,234,220);
+                    if(!SDL_RenderDebugText(r,175,y,(*dnaRows)[row].c_str()))return false;
+                }
+                ink(255,201,127);
+                if(!SDL_RenderDebugText(r,12,329,std::string(dnaNotice).c_str()))return false;
+                if(!SDL_RenderDebugText(r,12,360,"SAVING NEVER REPLACES A FAVORITE"))return false;
+                if(!SDL_RenderDebugText(r,12,387,"SEED AND BOTH PARENTS ARE KEPT"))return false;
+            }else if(matrix){
                 using namespace trip::syn;
                 if(!SDL_RenderDebugText(r,12,11,"PHITRIP / SYNESTHESIA"))return false;
                 ink(200,205,221);
@@ -167,7 +192,7 @@ bool read_recipe(const std::filesystem::path& p,Decode decode){
     if(p.empty())return false;
     std::ifstream in(p,std::ios::binary);
     if(!in)return false;
-    std::array<char,257> bytes{};
+    std::array<char,641> bytes{};
     in.read(bytes.data(),bytes.size());
     return in.eof()&&!in.bad()&&decode(std::string_view(bytes.data(),size_t(in.gcount())));
 }
@@ -193,5 +218,32 @@ bool load_favorite(trip::canvas::Favorite& f,unsigned slot,const std::filesystem
         if(load_preset(old.look,legacy)){f=old;return true;}
         return false;
     }
-    return read_recipe(p,[&](auto s){return trip::canvas::decode(s,f);});
+    return read_recipe(p,[&](auto s){return trip::dna::decode_favorite(s,f);});
+}
+std::optional<unsigned> save_dna(const trip::dna::Record& r,const std::filesystem::path& legacy=preset_path()){
+    if(legacy.empty())return {};
+    const auto data=trip::dna::encode(r);
+    const auto temp=legacy.parent_path()/("dna-work-"+std::to_string(SDL_GetTicksNS())+".tmp");
+    {
+        // Never truncate an existing temp file. Publish only a complete, closed file.
+        std::ofstream file(temp,std::ios::binary|std::ios::out|std::ios::noreplace);
+        if(!file)return {};
+        file.write(data.data(),std::streamsize(data.size()));
+        file.close();
+        if(!file){std::error_code ec;std::filesystem::remove(temp,ec);return {};}
+    }
+    std::optional<unsigned> saved;
+    // Reserve slot 1 for the legacy fallback, including a legacy path we cannot inspect.
+    for(unsigned slot=1;slot<trip::canvas::slots;slot++){
+        const auto p=canvas_path(slot,legacy);
+        if(p.empty())break;
+        std::error_code ec;
+        // Atomic no-replace publication on filesystems supporting hard links.
+        std::filesystem::create_hard_link(temp,p,ec);
+        if(!ec){saved=slot;break;}
+        if(ec!=std::errc::file_exists)break;
+    }
+    std::error_code ec;
+    std::filesystem::remove(temp,ec);
+    return saved;
 }
