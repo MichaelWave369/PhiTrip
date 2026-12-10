@@ -1,6 +1,7 @@
 #include "core.hpp"
 #include "deck.hpp"
 #include "living.hpp"
+#include "canvas.hpp"
 #include "audio_dsp.hpp"
 #include <iostream>
 #include <cstdlib>
@@ -87,6 +88,48 @@ int main(){
         check(a.advance(8,true)==0&&a.advance(8,false)==max_steps);
         check(a.advance(-.01,false)==0&&a.advance(INFINITY,false)==0);
         check(next(Style::maze)==Style::off&&next(Style::off,-1)==Style::maze);
+    }
+    {
+        using namespace trip::canvas;
+        auto start=trip::deck::Look{};
+        start.scene=7;start.symmetry=2;start.mix=0;start.trails=1;
+        auto a=start,b=start;
+        Evolution x,y;
+        x.start(369,1);y.start(369,1);
+        unsigned changes=0;
+        for(int i=0;i<60*70;i++){
+            auto previous=a;
+            if(x.tick(1./60,false,a)){
+                unsigned edited=0;
+                for(const auto& f:trip::deck::fields){
+                    auto v=a.*f.key;
+                    check(v>=f.low&&v<=f.high);
+                    edited+=(v!=previous.*f.key);
+                }
+                check(edited==1);
+                check(a.scene==7&&a.symmetry==2&&a.mix==0&&a.trails==1&&a.ripples==1&&a.sensitivity==0);
+                auto from=visual(previous,2);
+                auto at=x.appearance(a,2);
+                check(at.hue==from.hue&&at.speed==from.speed&&at.zoom==from.zoom&&at.half==from.half);
+                changes++;
+            }
+        }
+        for(int i=0;i<30*70;i++)y.tick(1./30,false,b);
+        check(changes==10&&x.changes==y.changes&&a==b);
+        auto age=x.age;
+        auto history=x.saved;
+        check(!x.tick(40,true,a)&&x.saved==history&&a==b&&x.age==age);
+        check(history==historySize&&x.rewind(a)&&!x.active&&a==x.source);
+        check(!x.tick(40,false,a));
+        for(unsigned i=1;i<historySize;i++)check(x.rewind(a));
+        check(!x.rewind(a));
+        auto f=Favorite{start,trip::living::Style::maze,65355},d=Favorite{};
+        check(decode(encode(f),d)&&f==d);
+        check(!decode(encode(f)+"junk",d)&&d==f);
+        check(!decode("PHITRIP_CANVAS_V1\n4\n0\n",d)&&d==f);
+        check(!decode("PHITRIP_CANVAS_V1\n0\n65536\n"+trip::deck::encode(start),d)&&d==f);
+        check(slot_name(0)=="canvas-look-1.phitrip"&&slot_name(8)=="canvas-look-9.phitrip"&&slot_name(9).empty());
+        std::cout<<"Infinite Canvas: one-field mutations, fixed seed across frame rates, pause, rewind and bounded recipe validation passed\n";
     }
     auto tone=[](float hz,bool invert=false){
         trip::audio::Analyzer f(48000);trip::audio::Bands meter{};

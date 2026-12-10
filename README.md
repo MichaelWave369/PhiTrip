@@ -1,4 +1,4 @@
-# ΦTrip — Living Geometry (R0.5)
+# ΦTrip — Infinite Canvas (R0.6)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video files, AI inference, telemetry, or network calls at runtime.
@@ -61,8 +61,8 @@ to decrease or increase its setting. All keyboard shortcuts still work when the 
 **C** cycles six palettes, **M** toggles a second formation (choose the formation and its
 blend in the deck), and **X** rolls a new look. Mixing is compositing, not a new simulation.
 
-**P** saves one local preset (replacing the previous preset) and **O** loads it explicitly.
-The deck also offers Reset. The app does not load presets at startup. Presets contain only visual
+The deck offers explicit save/load and Reset; see Infinite Canvas below for the favorite bank.
+The app does not load presets at startup. Presets contain only visual
 settings and response strength/beat-ripple preferences. Loading can never start playback capture,
 change fullscreen, or activate the deck in screensaver mode. A separate **A** press is still
 required for capture. The alpha-blended deck is drawn after the feedback pass, so it never becomes
@@ -73,13 +73,29 @@ part of the trails.
 **L** cycles Off, Coral, Veins and Maze. **Shift+L** goes backward. **K** reseeds an active
 layer. It grows over whichever formation you already have running; try it with trails and
 the Ocean or Ultraviolet palette. **Space** freezes both layers. The original nine formations,
-autoplay, audio opt-in, and Control Deck remain. The live field is not saved in visual presets.
+autoplay, audio opt-in, and Control Deck remain. A favorite can store the style and seed, but not the evolved field.
 
 This is a stateful Gray-Scott reaction-diffusion simulation on a wrapped 256 x 144 grid using
 two 16-bit floating-point GPU textures. Its clock is fixed-rate, with a cap of eight updates
 per frame; on a slow device it may run slower rather than accumulating work. If the required GPU
 format or allocations are unavailable, the layer stays off. It is off at launch and unavailable
 in screensaver mode. This is not a physical fluid, particle, or biological model.
+
+## R0.6: Infinite Canvas
+
+**E** starts/stops Evolution. **J** cycles Slow (12 seconds), Flow (7) and Wild (3.5).
+Each step changes one neighboring visual setting and eases to it over about 1.35 seconds.
+It explores hue, zoom, glow, depth, speed, trail persistence, and mix amount if a mix is on.
+It does not switch formations, enable trails or audio, or change playback and fullscreen.
+**Space** pauses evolution as well as visual motion. **Y** stops Evolution and restores the
+previous look (up to eight in-memory revisions). Manual edits remain available.
+
+**U / Shift+U** selects one of nine favorite slots. **P** explicitly saves the selected slot (replacing
+only that slot), **O** recalls it and stops evolution. A favorite stores the visual recipe and Living
+Geometry style/seed, not the running simulation, audio, or automated state. If you save during a
+glide, the target settings are saved. Slot 1 reads a legacy R0.4/0.5 preset only when no new slot 1 file
+exists; new favorites never overwrite the legacy preset. Nothing is loaded or started automatically.
+The new controls are also in the Control Deck, and are inactive in screensaver mode.
 
 ## Build
 

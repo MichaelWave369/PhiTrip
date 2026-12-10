@@ -251,6 +251,29 @@ int main(int argc,char** argv){
         if(withLife!=frame(sample,2.f,true,true,trip::Symmetry::spiral,.4f,{},3,.52f,1.3f,.4f,.5f,0,2,7,.5f,0,true))return 1;
         std::cout<<"Vulkan Living Geometry: scalar step max error "<<error
                  <<"; three growing fields, pause, reseed, repeat, and combined composite passed.\n";
+        trip::deck::Look stateA{},stateB{};
+        stateA.hue=1;stateB.hue=4;
+        trip::canvas::Evolution ev;
+        ev.source=stateA;ev.target=stateB;ev.morphing=true;
+        auto shown=[&]{
+            auto v=ev.appearance(stateB,.7);
+            // Integration of the evolved hue in the real formation pipeline is exercised below.
+            trip::Uniforms u{{float(w),float(h)},.7f,1.f,1,1,0,.8f,v.hue,1.f,0,0};
+            auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Canvas acquire");
+            draw_formation(cmd,out.get(),a.pipeline,u);
+            auto copy=SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
+            SDL_GPUTextureTransferInfo dst{};dst.transfer_buffer=buffer.get();dst.pixels_per_row=w;dst.rows_per_layer=h;
+            SDL_DownloadFromGPUTexture(copy,&src,&dst);SDL_EndGPUCopyPass(copy);
+            require(SDL_SubmitGPUCommandBuffer(cmd)&&SDL_WaitForGPUIdle(a.gpu),"Canvas readback");
+            auto ptr=static_cast<const Uint8*>(require(SDL_MapGPUTransferBuffer(a.gpu,buffer.get(),false),"Canvas bytes"));
+            std::vector<Uint8> b(ptr,ptr+cfg.size);SDL_UnmapGPUTransferBuffer(a.gpu,buffer.get());return b;
+        };
+        ev.age=0;auto start=shown();
+        ev.age=trip::canvas::glideSeconds*.5;auto middle=shown();
+        ev.age=trip::canvas::glideSeconds;auto end=shown();
+        if(count_delta(start,middle,2)<=200||count_delta(middle,end,2)<=200)return 1;
+        std::cout<<"Vulkan Infinite Canvas: transition start, midpoint and end give distinct readbacks.\n";
         if(argc==2){
             const auto root=std::filesystem::u8path(argv[1]);
             const auto p=root/"visual-preset.phitrip";
@@ -260,8 +283,22 @@ int main(int argc,char** argv){
             require(save_preset(x,p)&&load_preset(y,p)&&y==x,"Preset round trip");
             x.palette=5;
             require(save_preset(x,p)&&load_preset(y,p)&&y==x,"Preset replace round trip");
-            auto u=p.u8string();const char* f=reinterpret_cast<const char*>(u.c_str());
-            require(SDL_SaveFile(f,"bad",3)&&!load_preset(y,p)&&y==x,"Malformed preset leaves look unchanged");
+            auto u=p.u8string();const char* raw_path=reinterpret_cast<const char*>(u.c_str());
+            require(SDL_SaveFile(raw_path,"bad",3)&&!load_preset(y,p)&&y==x,"Malformed preset leaves look unchanged");
+            require(save_preset(x,p),"Legacy preset fixture");
+            using trip::canvas::Favorite;
+            Favorite f{x,trip::living::Style::maze,64321}, loaded;
+            require(load_favorite(loaded,0,p)&&loaded.look==x&&loaded.layer==Style::off,"Legacy fallback");
+            require(save_favorite(f,0,p)&&load_favorite(loaded,0,p)&&loaded==f,"Slot 1 round trip");
+            auto f9=f;f9.look.scene=2;f9.layer=Style::coral;
+            require(save_favorite(f9,8,p)&&load_favorite(loaded,8,p)&&loaded==f9,"Slot 9 round trip");
+            require(load_favorite(loaded,0,p)&&loaded==f,"Slot 1 unaffected");
+            require(!load_favorite(loaded,3,p)&&loaded==f&&!save_favorite(f,9,p),"Missing and invalid slot");
+            auto corrupted=canvas_path(0,p).u8string();
+            require(SDL_SaveFile(reinterpret_cast<const char*>(corrupted.c_str()),"invalid",7)&&
+                    !load_favorite(loaded,0,p)&&loaded==f,"Malformed slot refuses legacy fallback");
+            require(load_preset(y,p)&&y==x,"Legacy still intact");
+            std::cout<<"Infinite Canvas storage: slots 1/9 round trip, legacy preserved, missing and malformed refuse.\n";
             std::cout<<"Preset isolated storage: initial save/load, replacement and malformed refusal passed.\n";
         }
         return 0;
