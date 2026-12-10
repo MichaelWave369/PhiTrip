@@ -172,7 +172,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.9 | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.10 | F5 matrix, F6 audio mode | F4 formation bank | F2 MIDI input, F3 move display | E evolve, J pace, U favorite slot, Y undo evolution | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene (New Worlds: 1-3), 0 bank auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..12 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -480,7 +480,9 @@ int run(const trip::Options& opts) {
             if(livingStyle!=trip::living::Style::off){
                 try{
                     if(!living.prepare(app))throw std::runtime_error("Living Geometry textures unavailable");
-                    living.tick(cmd,livingStyle,livingSeed,dt,paused);
+                    // In Custom mode only a user-selected Warp route can feed dye velocity.
+                    const float flowForce=matrix.custom?u.audio_warp/.12f:u.audio_bass;
+                    living.tick(cmd,livingStyle,livingSeed,dt,paused,flowForce);
                     layer=&living;
                 }catch(const std::exception& ex){
                     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());

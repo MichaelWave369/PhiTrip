@@ -126,7 +126,14 @@ int main(){
         check(totalA==240&&totalB==240);
         check(a.advance(8,true)==0&&a.advance(8,false)==max_steps);
         check(a.advance(-.01,false)==0&&a.advance(INFINITY,false)==0);
-        check(next(Style::maze)==Style::off&&next(Style::off,-1)==Style::maze);
+        check(next(Style::maze)==Style::dye_flow&&next(Style::off,-1)==Style::dye_flow);
+        check(next(Style::dye_flow)==Style::off&&!valid(5)&&!valid(-1));
+        Clock fast,slow;
+        unsigned nFast=0,nSlow=0;
+        for(int i=0;i<60;i++)nFast+=fast.advance(1./60,false,flow_cadence);
+        for(int i=0;i<30;i++)nSlow+=slow.advance(1./30,false,flow_cadence);
+        check(nFast==60&&nSlow==60&&fast.advance(2,true,flow_cadence)==0&&
+              fast.advance(2,false,flow_cadence)==max_steps);
     }
     {
         using namespace trip::canvas;
