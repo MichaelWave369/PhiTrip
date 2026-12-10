@@ -1,4 +1,4 @@
-# ΦTrip — Chromatic Genesis (R0.4)
+# ΦTrip — Living Geometry (R0.5)
 
 An original, native procedural psychedelic visualization engine from PHI369 Labs.
 No browser, video files, AI inference, telemetry, or network calls at runtime.
@@ -67,6 +67,19 @@ settings and response strength/beat-ripple preferences. Loading can never start 
 change fullscreen, or activate the deck in screensaver mode. A separate **A** press is still
 required for capture. The alpha-blended deck is drawn after the feedback pass, so it never becomes
 part of the trails.
+
+## R0.5: Living Geometry
+
+**L** cycles Off, Coral, Veins and Maze. **Shift+L** goes backward. **K** reseeds an active
+layer. It grows over whichever formation you already have running; try it with trails and
+the Ocean or Ultraviolet palette. **Space** freezes both layers. The original nine formations,
+autoplay, audio opt-in, and Control Deck remain. The live field is not saved in visual presets.
+
+This is a stateful Gray-Scott reaction-diffusion simulation on a wrapped 256 x 144 grid using
+two 16-bit floating-point GPU textures. Its clock is fixed-rate, with a cap of eight updates
+per frame; on a slow device it may run slower rather than accumulating work. If the required GPU
+format or allocations are unavailable, the layer stays off. It is off at launch and unavailable
+in screensaver mode. This is not a physical fluid, particle, or biological model.
 
 ## Build
 

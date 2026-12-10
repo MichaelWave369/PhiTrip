@@ -25,19 +25,26 @@ int main(int argc,char** argv){
         DeckGpu overlay;
         auto free_deck=[&](DeckGpu* d){SDL_WaitForGPUIdle(a.gpu);d->release(a.gpu);};
         std::unique_ptr<DeckGpu,decltype(free_deck)> deckOwner(&overlay,free_deck);
+        LivingGpu living;
+        auto free_living=[&](LivingGpu* d){SDL_WaitForGPUIdle(a.gpu);d->release(a.gpu);};
+        std::unique_ptr<LivingGpu,decltype(free_living)> lifeOwner(&living,free_living);
         auto frame=[&](trip::Scene scene,float time,bool trails,bool paused=false,trip::Symmetry sym=trip::Symmetry::off,float half=.4f,trip::audio::Bands bands={},
-                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1){
+                       int effect=0,float glow=0,float zoom=1,float angle=0,float depth=0,float pulse=0,int palette=0,int mix=-1,float amount=0,int panel=-1,bool life=false){
             trip::Uniforms u{{float(w),float(h)},time,1,float(scene.a),float(scene.b),scene.blend,.8f,0,1,float(sym),0};
             u.audio_bass=bands.bass;u.audio_mid=bands.mid;u.audio_high=bands.high;
             u.zoom=zoom;u.angle=angle;u.depth=depth;u.audio_pulse=pulse;
             u.palette_style=float(palette);u.mix_scene=float(mix);u.mix_amount=amount;
             auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Acquire");
             bool updated=false;
-            if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow);
+            if(trails)updated=draw_trails(a,cmd,out.get(),w,h,u,.080f,paused,half,effect,glow,life?&living:nullptr);
             else if(glow>0.){
                 draw_formation(cmd,a.fresh,a.pipeline,u);
+                if(life)living.overlay(cmd,a.fresh,u);
                 draw_glow(a,cmd,a.fresh,out.get(),w,h,glow);
-            }else draw_formation(cmd,out.get(),a.pipeline,u);
+            }else{
+                draw_formation(cmd,out.get(),a.pipeline,u);
+                if(life)living.overlay(cmd,out.get(),u);
+            }
             if(panel>=0)require(overlay.draw(a,cmd,out.get(),{10,5,57,62},trip::deck::Look{},panel,120,""),"Control Deck overlay");
             auto copy=SDL_BeginGPUCopyPass(cmd);
             SDL_GPUTextureRegion src{};src.texture=out.get();src.w=w;src.h=h;src.d=1;
@@ -166,6 +173,84 @@ int main(int argc,char** argv){
         }
         if(inside<=1000||outside||count_delta(panel1,panel2,2)<=20)return 1;
         std::cout<<"Vulkan deck: six distinct palettes, two-formation mix and scoped alpha-blended Control Deck with selection changes passed.\n";
+        using trip::living::Style;
+        constexpr unsigned gw=trip::living::width, gh=trip::living::height;
+        require(living.prepare(a),"Living state and composite pipelines");
+        SDL_GPUTransferBufferCreateInfo fieldInfo{};
+        fieldInfo.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;fieldInfo.size=gw*gh*8;
+        std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_buffer)> field(
+            require(SDL_CreateGPUTransferBuffer(a.gpu,&fieldInfo),"Living state readback"),release_buffer);
+        auto read_field=[&](Style style,unsigned seed,int frames,bool paused=false){
+            for(int i=0;i<frames;i++){
+                auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Living acquire");
+                living.tick(cmd,style,seed,1./60,paused);
+                require(SDL_SubmitGPUCommandBuffer(cmd),"Living submit");
+            }
+            auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Living read acquire");
+            auto copy=SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureRegion from{};from.texture=living.state[living.current];from.w=gw;from.h=gh;from.d=1;
+            SDL_GPUTextureTransferInfo to{};to.transfer_buffer=field.get();to.pixels_per_row=gw;to.rows_per_layer=gh;
+            SDL_DownloadFromGPUTexture(copy,&from,&to);
+            SDL_EndGPUCopyPass(copy);
+            require(SDL_SubmitGPUCommandBuffer(cmd)&&SDL_WaitForGPUIdle(a.gpu),"Living read complete");
+            const auto ptr=static_cast<const Uint16*>(require(SDL_MapGPUTransferBuffer(a.gpu,field.get(),false),"Map living state"));
+            std::vector<Uint16> value(ptr,ptr+gw*gh*4);
+            SDL_UnmapGPUTransferBuffer(a.gpu,field.get());
+            return value;
+        };
+        auto half=[](Uint16 bits){
+            unsigned exponent=(bits>>10)&31,mantissa=bits&1023;
+            if(bits&32768||exponent==31)throw std::runtime_error("Invalid living concentration");
+            return exponent?std::ldexp(1.f+float(mantissa)/1024,int(exponent)-15):std::ldexp(float(mantissa),-24);
+        };
+        constexpr unsigned seed=369;
+        auto seed0=read_field(Style::coral,seed,1,true);
+        auto cmd=require(SDL_AcquireGPUCommandBuffer(a.gpu),"Single living step");
+        living.step(cmd,trip::living::recipes[1],seed);
+        require(SDL_SubmitGPUCommandBuffer(cmd),"Single step submit");
+        auto step0=read_field(Style::coral,seed,0);
+        auto get=[&](int x,int y,int channel){
+            return half(seed0[(unsigned((y+int(gh))%int(gh))*gw+unsigned((x+int(gw))%int(gw)))*4+channel]);
+        };
+        float error=0;
+        for(int y=0;y<int(gh);y++)for(int x=0;x<int(gw);x++){
+            float uv[2]{get(x,y,0),get(x,y,1)}, lap[2]{};
+            for(int c=0;c<2;c++){
+                for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)
+                    lap[c]+=(dx==0&&dy==0?-1.f:dx!=0&&dy!=0?.05f:.20f)*get(x+dx,y+dy,c);
+            }
+            float reaction=uv[0]*uv[1]*uv[1];
+            float exp[2]{uv[0]+lap[0]-reaction+.0545f*(1-uv[0]),uv[1]+.5f*lap[1]+reaction-.1165f*uv[1]};
+            for(unsigned c=0;c<2;c++)
+                error=std::max(error,std::abs(std::clamp(exp[c],0.f,1.f)-half(step0[(unsigned(y)*gw+x)*4+c])));
+        }
+        if(error>.001f){std::cerr<<"Living scalar mismatch: "<<error<<"\n";return 1;}
+        std::array<std::vector<Uint16>,3> patterns;
+        for(unsigned i=0;i<patterns.size();i++){
+            living.reset();
+            auto style=Style(i+1);
+            patterns[i]=read_field(style,seed,30);
+            if(patterns[i]==seed0||patterns[i]!=read_field(style,seed,3,true))return 1;
+            unsigned active=0;
+            for(size_t j=1;j<patterns[i].size();j+=4){
+                auto v=half(patterns[i][j]);if(v>1)return 1;
+                if(v>.035f)active++;
+            }
+            if(active<200||active>gw*gh/2){std::cerr<<"Living shape coverage "<<active<<"\n";return 1;}
+            for(unsigned j=0;j<i;j++)if(patterns[j]==patterns[i])return 1;
+        }
+        living.reset();
+        if(read_field(Style::maze,seed,30)!=patterns[2])return 1;
+        living.reset();
+        if(read_field(Style::maze,seed+1,1,true)==seed0)return 1;
+        read_field(Style::maze,seed+1,30);
+        auto lifeFrame=frame(sample,.7f,false,false,trip::Symmetry::off,.4f,{},0,0,1,0,0,0,0,-1,0,-1,true);
+        if(count_delta(orig,lifeFrame,2)<=300||orig!=frame(sample,.7f,false))return 1;
+        a.history.reset();
+        auto withLife=frame(sample,.7f,true,false,trip::Symmetry::spiral,.4f,{},3,.52f,1.3f,.4f,.5f,0,2,7,.5f,0,true);
+        if(withLife!=frame(sample,2.f,true,true,trip::Symmetry::spiral,.4f,{},3,.52f,1.3f,.4f,.5f,0,2,7,.5f,0,true))return 1;
+        std::cout<<"Vulkan Living Geometry: scalar step max error "<<error
+                 <<"; three growing fields, pause, reseed, repeat, and combined composite passed.\n";
         if(argc==2){
             const auto root=std::filesystem::u8path(argv[1]);
             const auto p=root/"visual-preset.phitrip";

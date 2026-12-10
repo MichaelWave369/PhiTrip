@@ -4,6 +4,7 @@
 #endif
 #include "core.hpp"
 #include "deck.hpp"
+#include "living.hpp"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -64,12 +65,13 @@ SDL_GPUShader* shader(SDL_GPUDevice* gpu, const Uint8* bytes, size_t size, SDL_G
     info.num_uniform_buffers=stage==SDL_GPU_SHADERSTAGE_FRAGMENT?1:0;
     return require(SDL_CreateGPUShader(gpu,&info),"Create shader");
 }
-SDL_GPUGraphicsPipeline* create_pipeline(App& app,bool feedback=false,bool alpha=false) {
+SDL_GPUGraphicsPipeline* create_pipeline(App& app,bool feedback=false,bool alpha=false,
+                                          SDL_GPUTextureFormat overrideFormat=SDL_GPU_TEXTUREFORMAT_INVALID) {
     auto deleter=[&](SDL_GPUShader* s){SDL_ReleaseGPUShader(app.gpu,s);};
     std::unique_ptr<SDL_GPUShader,decltype(deleter)> vs(shader(app.gpu,trip_vert,sizeof trip_vert,SDL_GPU_SHADERSTAGE_VERTEX),deleter);
     std::unique_ptr<SDL_GPUShader,decltype(deleter)> fs(shader(app.gpu,feedback?trip_trails:trip_frag,feedback?sizeof trip_trails:sizeof trip_frag,SDL_GPU_SHADERSTAGE_FRAGMENT,feedback?2:0),deleter);
     SDL_GPUColorTargetDescription target{};
-    target.format=app.format;
+    target.format=overrideFormat==SDL_GPU_TEXTUREFORMAT_INVALID?app.format:overrideFormat;
     if(alpha){
         auto& b=target.blend_state;
         b.enable_blend=true;
@@ -139,13 +141,15 @@ void draw_glow(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* source,SDL_GPUTe
     SDL_DrawGPUPrimitives(pass,3,1,0,0);
     SDL_EndGPURenderPass(pass);
 }
+#include "living_gpu.hpp"
 bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w,Uint32 h,
-                 trip::Uniforms u,float dt,bool paused,float halfLife=trip::trail_halves[trip::default_trail_length],int effect=0,float glow=0){
+                 trip::Uniforms u,float dt,bool paused,float halfLife=trip::trail_halves[trip::default_trail_length],int effect=0,float glow=0,LivingGpu* living=nullptr){
     SDL_GPUTexture* result=a.trail[a.history.index];
     bool update=!paused||!a.history.valid;
     if(update){
         u.resolution[0]=float(a.extent.w);u.resolution[1]=float(a.extent.h);
         draw_formation(cmd,a.fresh,a.pipeline,u);
+        if(living)living->overlay(cmd,a.fresh,u);
         result=a.trail[a.history.next()];
         alignas(16) float params[8]{float(a.extent.w),float(a.extent.h),std::clamp(dt,.001f,.1f),a.history.valid?1.f:0.f,halfLife,u.audio_mid,float(effect),0.f};
         auto pass=target_pass(cmd,result);
@@ -165,7 +169,7 @@ bool draw_trails(App& a,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* image,Uint32 w
     return update;
 }
 #include "deck_ui.hpp"
-constexpr const char* help="PhiTrip 0.4 | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
+constexpr const char* help="PhiTrip 0.5 | L living layer, K reseed | Tab Control Deck, C palette, M mix, P save preset, O load, X randomize | 1-9 scene, 0 auto, Space pause, +/- speed, Q quality, H hue, T trails, [/] trail length, S symmetry, A system audio, B sensitivity, N beat ripples, V feedback, G glow, Z zoom, R rotation, D depth, F fullscreen, Esc quit. CLI: --fullscreen --fps 15..240 --scene 1..9 --trails --frames N /s /c";
 int run(const trip::Options& opts) {
     App app;
     require(SDL_Init(SDL_INIT_VIDEO),"SDL init");
@@ -176,7 +180,7 @@ int run(const trip::Options& opts) {
         // Windows control-panel embedded preview is not implemented in R0.1.
         return 0;
     }
-    app.window=require(SDL_CreateWindow("PhiTrip | Chromatic Genesis",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
+    app.window=require(SDL_CreateWindow("PhiTrip | Living Geometry",1280,720,SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY),"Create window");
     const bool saver=opts.mode==trip::Mode::saver;
     if(opts.fullscreen)require(SDL_SetWindowFullscreen(app.window,true),"Fullscreen");
     if(saver)SDL_HideCursor();
@@ -189,6 +193,11 @@ int run(const trip::Options& opts) {
     app.pipeline=create_pipeline(app);
     bool running=true,paused=false,deckOpen=false;
     DeckGpu deckGpu;
+    LivingGpu living;
+    auto livingCleanup=[&](LivingGpu* p){SDL_WaitForGPUIdle(app.gpu);p->release(app.gpu);};
+    std::unique_ptr<LivingGpu,decltype(livingCleanup)> livingOwner(&living,livingCleanup);
+    auto livingStyle=trip::living::Style::off;
+    unsigned livingSeed=369;
     auto deckCleanup=[&](DeckGpu* d){SDL_WaitForGPUIdle(app.gpu);d->release(app.gpu);};
     std::unique_ptr<DeckGpu,decltype(deckCleanup)> deckOwner(&deckGpu,deckCleanup);
     trip::deck::Look look;
@@ -215,7 +224,8 @@ int run(const trip::Options& opts) {
                 trip::audio::sensitivity[sensitivity],beatRipples?"On":"Off",displayedTempo);
         else SDL_snprintf(resonance,sizeof resonance," | B:%.1fx N:%s",
                 trip::audio::sensitivity[sensitivity],beatRipples?"On":"Off");
-        SDL_SetWindowTitle(app.window,(std::string(caption)+resonance).c_str());
+        const auto life=trip::living::recipes[int(livingStyle)].name;
+        SDL_SetWindowTitle(app.window,(std::string("PhiTrip | Living: ")+life+" | "+(caption+10)+resonance).c_str());
     };
     title();
     int frames=0;
@@ -269,6 +279,14 @@ int run(const trip::Options& opts) {
                 if(k==SDLK_ESCAPE)running=false;
                 if(saver)continue;
                 if(k==SDLK_TAB){deckOpen=!deckOpen;continue;}
+                if(k==SDLK_L){
+                    livingStyle=trip::living::next(livingStyle,(e.key.mod&SDL_KMOD_SHIFT)?-1:1);
+                    living.reset();app.history.reset();title();continue;
+                }
+                if(k==SDLK_K&&livingStyle!=trip::living::Style::off){
+                    livingSeed=(livingSeed+1)%65536;
+                    living.reset();app.history.reset();continue;
+                }
                 if(deckOpen&&(k==SDLK_UP||k==SDLK_DOWN)){
                     deckRow=trip::cycle(deckRow,trip::deck::rowCount,k==SDLK_UP?-1:1);continue;
                 }
@@ -374,6 +392,17 @@ int run(const trip::Options& opts) {
             u.depth=trip::depth_steps[depth];
             u.palette_style=float(palette);u.mix_scene=float(mix);
             u.mix_amount=mix<0?0.f:trip::deck::mixAmounts[mixAmount];
+            LivingGpu* layer=nullptr;
+            if(livingStyle!=trip::living::Style::off){
+                try{
+                    if(!living.prepare(app))throw std::runtime_error("Living Geometry textures unavailable");
+                    living.tick(cmd,livingStyle,livingSeed,dt,paused);
+                    layer=&living;
+                }catch(const std::exception& ex){
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,"%s",ex.what());
+                    livingStyle=trip::living::Style::off;title();
+                }
+            }
             bool use_buffers=false;
             if(trails||glow){
                 try{use_buffers=prepare_trails(app,w,h);}
@@ -384,12 +413,16 @@ int run(const trip::Options& opts) {
                 }
             }else if(app.fresh)app.drop_trails();
             if(use_buffers&&trails)
-                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,trip::trail_halves[lengthStep],effect,trip::glow_steps[glow]);
+                updated=draw_trails(app,cmd,image,w,h,u,float(dt),paused,trip::trail_halves[lengthStep],effect,trip::glow_steps[glow],layer);
             else if(use_buffers&&glow){
                 u.resolution[0]=float(app.extent.w);u.resolution[1]=float(app.extent.h);
                 draw_formation(cmd,app.fresh,app.pipeline,u);
+                if(layer)layer->overlay(cmd,app.fresh,u);
                 draw_glow(app,cmd,app.fresh,image,w,h,trip::glow_steps[glow]);
-            }else draw_formation(cmd,image,app.pipeline,u);
+            }else{
+                draw_formation(cmd,image,app.pipeline,u);
+                if(layer)layer->overlay(cmd,image,u);
+            }
             if(deckOpen){
                 int ww=0,hh=0;SDL_GetWindowSize(app.window,&ww,&hh);
                 auto box=trip::deck::layout(float(ww),float(hh));

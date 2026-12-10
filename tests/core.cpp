@@ -1,5 +1,6 @@
 #include "core.hpp"
 #include "deck.hpp"
+#include "living.hpp"
 #include "audio_dsp.hpp"
 #include <iostream>
 #include <cstdlib>
@@ -75,6 +76,17 @@ int main(){
         check(trip::deck::hit(small,small.x+1,small.y+(trip::deck::rowY+2)*scale)==0);
         check(trip::deck::hit(small,small.x+1,small.y+1)==-1);
         check(trip::deck::hit(small,small.x+small.w+1,small.y+5)==-1);
+    }
+    {
+        using namespace trip::living;
+        Clock a,b;
+        unsigned totalA=0,totalB=0;
+        for(int i=0;i<60;i++)totalA+=a.advance(1./60,false);
+        for(int i=0;i<144;i++)totalB+=b.advance(1./144,false);
+        check(totalA==240&&totalB==240);
+        check(a.advance(8,true)==0&&a.advance(8,false)==max_steps);
+        check(a.advance(-.01,false)==0&&a.advance(INFINITY,false)==0);
+        check(next(Style::maze)==Style::off&&next(Style::off,-1)==Style::maze);
     }
     auto tone=[](float hz,bool invert=false){
         trip::audio::Analyzer f(48000);trip::audio::Bands meter{};
